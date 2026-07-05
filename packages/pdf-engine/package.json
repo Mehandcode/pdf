@@ -1,0 +1,28 @@
+{
+  "name": "@pdfsuite/pdf-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@pdfsuite/shared": "workspace:*",
+    "diff": "^7.0.0",
+    "docx": "^9.1.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^4.10.38",
+    "perfect-freehand": "^1.2.2"
+  },
+  "devDependencies": {
+    "@types/diff": "^7.0.0",
+    "jszip": "^3.10.1",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

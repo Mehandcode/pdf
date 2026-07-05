@@ -1,0 +1,312 @@
+import { randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PLAN_LIMITS } from '@pdfsuite/shared';
+import type { ProjectPayload } from '@pdfsuite/shared';
+import {
+  authedRequest,
+  buildMultipart,
+  closeTestApp,
+  makeTestApp,
+  registerTestUser,
+  type TestApp,
+} from '../../test/helpers';
+import { corruptPdfBytes, loadEncryptedPdfFixture, makeOversizedPdf, makePdf } from '../../test/fixtures/pdf';
+
+function payloadForPages(pageCount: number, placeholderDocId = randomUUID()): ProjectPayload {
+  return {
+    name: 'My Project',
+    pages: Array.from({ length: pageCount }, (_, i) => ({
+      id: randomUUID(),
+      documentId: placeholderDocId,
+      sourcePageIndex: i,
+      rotation: 0 as const,
+    })),
+    annotations: [],
+    settings: {},
+    docMetadata: {},
+    schemaVersion: 1 as const,
+  };
+}
+
+async function createProjectWithPages(t: TestApp, session: { sid: string; csrf: string }, pageCount: number) {
+  const bytes = await makePdf(pageCount);
+  const { body, contentType } = buildMultipart(
+    [{ name: 'payload', value: JSON.stringify(payloadForPages(pageCount)) }],
+    { name: 'document', filename: 'test.pdf', contentType: 'application/pdf', content: bytes },
+  );
+  return t.app.inject(
+    authedRequest(session, {
+      method: 'POST',
+      url: '/api/projects',
+      payload: body,
+      headers: { 'content-type': contentType },
+    }),
+  );
+}
+
+describe('projects', () => {
+  let t: TestApp;
+
+  beforeEach(async () => {
+    t = await makeTestApp();
+  });
+
+  afterEach(async () => {
+    await closeTestApp(t);
+  });
+
+  it('creates a project from a valid PDF upload and lists it', async () => {
+    const { session } = await registerTestUser(t.app);
+    const res = await createProjectWithPages(t, session, 3);
+    expect(res.statusCode).toBe(201);
+    const dto = res.json();
+    expect(dto.pages).toHaveLength(3);
+    expect(dto.documents).toHaveLength(1);
+    expect(dto.documents[0].role).toBe('primary');
+    // The client's placeholder documentId must be remapped to the real, server-assigned id.
+    expect(dto.pages[0].documentId).toBe(dto.documents[0].id);
+
+    const list = await t.app.inject({
+      method: 'GET',
+      url: '/api/projects',
+      cookies: { sid: session.sid },
+    });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().total).toBe(1);
+  });
+
+  it('rejects a corrupt (unparseable) PDF with 400 INVALID_PDF', async () => {
+    const { session } = await registerTestUser(t.app);
+    const { body, contentType } = buildMultipart(
+      [{ name: 'payload', value: JSON.stringify(payloadForPages(1)) }],
+      { name: 'document', filename: 'bad.pdf', contentType: 'application/pdf', content: corruptPdfBytes() },
+    );
+    const res = await t.app.inject(
+      authedRequest(session, {
+        method: 'POST',
+        url: '/api/projects',
+        payload: body,
+        headers: { 'content-type': contentType },
+      }),
+    );
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('INVALID_PDF');
+  });
+
+  it('rejects an encrypted PDF with 400 INVALID_PDF', async () => {
+    const { session } = await registerTestUser(t.app);
+    const { body, contentType } = buildMultipart(
+      [{ name: 'payload', value: JSON.stringify(payloadForPages(1)) }],
+      {
+        name: 'document',
+        filename: 'encrypted.pdf',
+        contentType: 'application/pdf',
+        content: loadEncryptedPdfFixture(),
+      },
+    );
+    const res = await t.app.inject(
+      authedRequest(session, {
+        method: 'POST',
+        url: '/api/projects',
+        payload: body,
+        headers: { 'content-type': contentType },
+      }),
+    );
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('INVALID_PDF');
+  });
+
+  it('rejects a PDF over the free-plan size limit with 403 LIMIT_EXCEEDED', async () => {
+    const { session } = await registerTestUser(t.app);
+    const bytes = await makeOversizedPdf(PLAN_LIMITS.free.maxPdfBytes + 1024);
+    const { body, contentType } = buildMultipart(
+      [{ name: 'payload', value: JSON.stringify(payloadForPages(1)) }],
+      { name: 'document', filename: 'big.pdf', contentType: 'application/pdf', content: bytes },
+    );
+    const res = await t.app.inject(
+      authedRequest(session, {
+        method: 'POST',
+        url: '/api/projects',
+        payload: body,
+        headers: { 'content-type': contentType },
+      }),
+    );
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe('LIMIT_EXCEEDED');
+  }, 30_000);
+
+  it('rejects a project exceeding the free-plan page limit with 403 LIMIT_EXCEEDED', async () => {
+    const { session } = await registerTestUser(t.app);
+    const res = await createProjectWithPages(t, session, PLAN_LIMITS.free.maxPages + 1);
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe('LIMIT_EXCEEDED');
+  }, 30_000);
+
+  it('enforces the free-plan saved-project count limit', async () => {
+    const { session } = await registerTestUser(t.app);
+    for (let i = 0; i < PLAN_LIMITS.free.maxProjects; i += 1) {
+      const res = await createProjectWithPages(t, session, 1);
+      expect(res.statusCode).toBe(201);
+    }
+    const res = await createProjectWithPages(t, session, 1);
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe('LIMIT_EXCEEDED');
+  });
+
+  it('rejects a premium-only tool annotation on the free plan with 403 FORBIDDEN', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+
+    const res = await t.app.inject(
+      authedRequest(session, {
+        method: 'PUT',
+        url: `/api/projects/${dto.id}`,
+        payload: {
+          ...dto,
+          annotations: [
+            {
+              id: randomUUID(),
+              page: 0,
+              author: 'Test User',
+              timestamp: new Date().toISOString(),
+              tool: 'signature',
+              pointsOrBounds: { type: 'bounds', x: 0, y: 0, width: 10, height: 10 },
+              color: '#ff0000',
+              thickness: 0,
+              opacity: 1,
+              content: null,
+            },
+          ],
+          baseUpdatedAt: dto.updatedAt,
+        },
+      }),
+    );
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe('FORBIDDEN');
+  });
+
+  it('saves a project (Save), bumping updatedAt, and 409s on a stale baseUpdatedAt', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 2);
+    const dto = created.json();
+
+    const firstSave = await t.app.inject(
+      authedRequest(session, {
+        method: 'PUT',
+        url: `/api/projects/${dto.id}`,
+        payload: { ...dto, name: 'Renamed', baseUpdatedAt: dto.updatedAt },
+      }),
+    );
+    expect(firstSave.statusCode).toBe(200);
+    const saved = firstSave.json();
+    expect(saved.name).toBe('Renamed');
+    expect(saved.updatedAt).not.toBe(dto.updatedAt);
+
+    // Re-using the now-stale original updatedAt must conflict.
+    const staleSave = await t.app.inject(
+      authedRequest(session, {
+        method: 'PUT',
+        url: `/api/projects/${dto.id}`,
+        payload: { ...dto, name: 'Should Not Apply', baseUpdatedAt: dto.updatedAt },
+      }),
+    );
+    expect(staleSave.statusCode).toBe(409);
+    expect(staleSave.json().error.code).toBe('CONFLICT');
+  });
+
+  it('Save As copies the project, leaving the original untouched', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 2);
+    const dto = created.json();
+
+    const copyRes = await t.app.inject(
+      authedRequest(session, {
+        method: 'POST',
+        url: `/api/projects/${dto.id}/copy`,
+        payload: { name: 'Copy of Project' },
+      }),
+    );
+    expect(copyRes.statusCode).toBe(201);
+    const copy = copyRes.json();
+    expect(copy.id).not.toBe(dto.id);
+    expect(copy.name).toBe('Copy of Project');
+    expect(copy.pages).toHaveLength(2);
+
+    const original = await t.app.inject({
+      method: 'GET',
+      url: `/api/projects/${dto.id}`,
+      cookies: { sid: session.sid },
+    });
+    expect(original.json().name).toBe('My Project');
+  });
+
+  it('autosave requires premium (402 PLAN_REQUIRED on free plan)', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+
+    const res = await t.app.inject(
+      authedRequest(session, {
+        method: 'POST',
+        url: `/api/projects/${dto.id}/autosave`,
+        payload: {
+          name: dto.name,
+          pages: dto.pages,
+          annotations: dto.annotations,
+          settings: dto.settings,
+          docMetadata: dto.docMetadata,
+          schemaVersion: 1,
+        },
+      }),
+    );
+    expect(res.statusCode).toBe(402);
+    expect(res.json().error.code).toBe('PLAN_REQUIRED');
+  });
+
+  it('deletes a project (owner) and 404s on subsequent get', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+
+    const del = await t.app.inject(
+      authedRequest(session, { method: 'DELETE', url: `/api/projects/${dto.id}` }),
+    );
+    expect(del.statusCode).toBe(204);
+
+    const get = await t.app.inject({
+      method: 'GET',
+      url: `/api/projects/${dto.id}`,
+      cookies: { sid: session.sid },
+    });
+    expect(get.statusCode).toBe(404);
+  });
+
+  it('returns 404 (not 403) for another user’s project', async () => {
+    const { session: ownerSession } = await registerTestUser(t.app, { email: 'owner@example.com' });
+    const created = await createProjectWithPages(t, ownerSession, 1);
+    const dto = created.json();
+
+    const { session: otherSession } = await registerTestUser(t.app, { email: 'other@example.com' });
+    const res = await t.app.inject({
+      method: 'GET',
+      url: `/api/projects/${dto.id}`,
+      cookies: { sid: otherSession.sid },
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('fetches document content by id with the right content-type', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+
+    const res = await t.app.inject({
+      method: 'GET',
+      url: `/api/projects/${dto.id}/documents/${dto.documents[0].id}/content`,
+      cookies: { sid: session.sid },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('application/pdf');
+  });
+});
