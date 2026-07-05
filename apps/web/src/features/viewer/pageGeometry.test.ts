@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type { PageSize } from '@pdfsuite/pdf-engine';
 import {
+  FALLBACK_PAGE_SIZE,
   clampZoom,
+  estimatePageSize,
   computeOutputScale,
   effectiveRotation,
   fitPageZoom,
@@ -66,5 +69,23 @@ describe('stepZoomPercent', () => {
   it('clamps at the ends of the ladder', () => {
     expect(stepZoomPercent(800, 1)).toBe(800);
     expect(stepZoomPercent(25, -1)).toBe(25);
+  });
+});
+
+describe('estimatePageSize', () => {
+  it('falls back to US Letter when nothing is resolved', () => {
+    expect(estimatePageSize([undefined, undefined])).toEqual(FALLBACK_PAGE_SIZE);
+  });
+
+  it('returns the most common resolved size', () => {
+    const a: PageSize = { width: 200, height: 300, intrinsicRotation: 0 };
+    const b: PageSize = { width: 400, height: 500, intrinsicRotation: 0 };
+    expect(estimatePageSize([a, b, a, undefined, a, b])).toEqual(a);
+  });
+
+  it('treats rotation as part of the size identity', () => {
+    const a: PageSize = { width: 200, height: 300, intrinsicRotation: 0 };
+    const b: PageSize = { width: 200, height: 300, intrinsicRotation: 90 };
+    expect(estimatePageSize([b, b, a])).toEqual(b);
   });
 });

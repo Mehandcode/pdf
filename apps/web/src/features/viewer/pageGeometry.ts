@@ -58,6 +58,29 @@ export function fitPageZoom(
   return Math.min(fw, clampZoom((containerHeight - 2 * margin) / currentRotatedHeightPts));
 }
 
+export const FALLBACK_PAGE_SIZE: PageSize = { width: 612, height: 792, intrinsicRotation: 0 };
+
+/** Most common resolved size — the layout estimate for unresolved pages (§2.1). */
+export function estimatePageSize(sizes: readonly (PageSize | undefined)[]): PageSize {
+  const counts = new Map<string, { size: PageSize; n: number }>();
+  for (const s of sizes) {
+    if (!s) continue;
+    const key = `${s.width}x${s.height}x${s.intrinsicRotation}`;
+    const e = counts.get(key);
+    if (e) e.n += 1;
+    else counts.set(key, { size: s, n: 1 });
+  }
+  let best: PageSize = FALLBACK_PAGE_SIZE;
+  let bestN = 0;
+  for (const { size, n } of counts.values()) {
+    if (n > bestN) {
+      best = size;
+      bestN = n;
+    }
+  }
+  return best;
+}
+
 /** Next/previous value in the discrete `%` zoom step ladder (NavBar +/- buttons, §3.1). */
 export function stepZoomPercent(currentPercent: number, direction: 1 | -1): number {
   if (direction > 0) {

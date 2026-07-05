@@ -1,0 +1,226 @@
+// Annotation toolbar (01-frontend-pdf-engine.md §6 common rules): the ten ToolIds + select +
+// eraser, per-tool style controls (color/thickness/opacity, rect hollow/filled), eraser radius
+// slider, per-page undo/redo + clear-page, and plan gating (§7.2 — locked premium tools show a
+// lock badge and trigger the upsell affordance instead of activating).
+import type { ToolId } from '@pdfsuite/shared';
+import { useAnnotationsStore } from '../../stores/annotations';
+import { useViewerStore, type ActiveTool } from '../../stores/viewer';
+
+export const TOOL_DEFS: { id: ToolId; label: string; icon: string; key: string }[] = [
+  { id: 'pen', label: 'Pen', icon: '✏️', key: 'P' },
+  { id: 'highlighter', label: 'Highlighter', icon: '🖍️', key: 'H' },
+  { id: 'rect', label: 'Rectangle', icon: '▭', key: 'R' },
+  { id: 'line', label: 'Line', icon: '╱', key: 'L' },
+  { id: 'comment', label: 'Comment', icon: '💬', key: 'C' },
+  { id: 'text-highlight', label: 'Text highlight', icon: 'A', key: 'T' },
+  { id: 'text-underline', label: 'Underline', icon: 'U', key: 'U' },
+  { id: 'text-strikeout', label: 'Strikeout', icon: 'S', key: 'S' },
+  { id: 'link', label: 'Link', icon: '🔗', key: 'K' },
+  { id: 'signature', label: 'Signature', icon: '✒️', key: 'G' },
+];
+
+const SWATCHES = ['#1a1a1e', '#d9433f', '#2f6fed', '#1f9d55', '#ffb020', '#ffe066', '#9333ea'];
+
+export interface AnnotateToolbarProps {
+  /** `null` while entitlements are loading — everything enabled optimistically (server re-checks). */
+  allowedTools: ToolId[] | null;
+  onLockedTool(tool: ToolId): void;
+  /** Called when the signature tool is picked and no pending signature exists (opens the dialog). */
+  onSignatureTool(): void;
+}
+
+export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }: AnnotateToolbarProps): JSX.Element {
+  const activeTool = useViewerStore((s) => s.activeTool);
+  const setActiveTool = useViewerStore((s) => s.setActiveTool);
+  const eraserRadiusPx = useViewerStore((s) => s.eraserRadiusPx);
+  const setEraserRadiusPx = useViewerStore((s) => s.setEraserRadiusPx);
+  const currentPage = useViewerStore((s) => s.currentPage);
+  const pendingSignature = useViewerStore((s) => s.pendingSignature);
+
+  const toolStyles = useAnnotationsStore((s) => s.toolStyles);
+  const setToolStyle = useAnnotationsStore((s) => s.setToolStyle);
+  // Subscribing to the array keeps undo/redo enablement fresh (every command replaces it).
+  const annotations = useAnnotationsStore((s) => s.annotations);
+  const canUndo = useAnnotationsStore((s) => s.canUndo);
+  const canRedo = useAnnotationsStore((s) => s.canRedo);
+  const undo = useAnnotationsStore((s) => s.undo);
+  const redo = useAnnotationsStore((s) => s.redo);
+  const applyCommand = useAnnotationsStore((s) => s.applyCommand);
+
+  const pageAnnotations = annotations.filter((a) => a.page === currentPage);
+
+  const isLocked = (tool: ToolId): boolean => allowedTools !== null && !allowedTools.includes(tool);
+
+  const pickTool = (tool: ToolId): void => {
+    if (isLocked(tool)) {
+      onLockedTool(tool);
+      return;
+    }
+    if (tool === 'signature' && !pendingSignature) {
+      onSignatureTool();
+      return;
+    }
+    setActiveTool(tool);
+  };
+
+  const clearPage = (): void => {
+    if (pageAnnotations.length === 0) return;
+    if (pageAnnotations.length > 20 && !window.confirm(`Remove all ${pageAnnotations.length} annotations on page ${currentPage + 1}?`)) {
+      return;
+    }
+    applyCommand({ kind: 'clearPage', page: currentPage, removed: pageAnnotations });
+  };
+
+  const styleTool: ToolId | null = activeTool !== 'select' && activeTool !== 'eraser' ? activeTool : null;
+  const style = styleTool ? toolStyles[styleTool] : null;
+
+  const toolButton = (id: ActiveTool, label: string, icon: string, keyHint: string, locked = false): JSX.Element => (
+    <button
+      key={id}
+      type="button"
+      className={`tool-btn${activeTool === id ? ' tool-btn-active' : ''}${locked ? ' tool-btn-locked' : ''}`}
+      aria-pressed={activeTool === id}
+      aria-label={`${label}${locked ? ' (premium)' : ''}`}
+      title={`${label} (${keyHint})${locked ? ' — Premium plan required' : ''}`}
+      onClick={() => {
+        if (id === 'select' || id === 'eraser') setActiveTool(id);
+        else pickTool(id);
+      }}
+      data-testid={`tool-${id}`}
+    >
+      <span aria-hidden="true">{icon}</span>
+      {locked && (
+        <span className="tool-lock" aria-hidden="true">
+          🔒
+        </span>
+      )}
+    </button>
+  );
+
+  return (
+    <div className="annotate-toolbar" role="toolbar" aria-label="Annotation tools">
+      {toolButton('select', 'Select', '⬚', 'V')}
+      {TOOL_DEFS.map((t) => toolButton(t.id, t.label, t.icon, t.key, isLocked(t.id)))}
+      {toolButton('eraser', 'Eraser', '⌫', 'E')}
+
+      <span className="toolbar-sep" aria-hidden="true" />
+
+      {activeTool === 'eraser' && (
+        <label className="toolbar-field">
+          <span>Radius</span>
+          <input
+            type="range"
+            min={4}
+            max={48}
+            step={1}
+            value={eraserRadiusPx}
+            onChange={(e) => setEraserRadiusPx(Number(e.target.value))}
+            aria-label="Eraser radius"
+          />
+          <span className="muted">{eraserRadiusPx}px</span>
+        </label>
+      )}
+
+      {styleTool && style && (
+        <>
+          <span className="toolbar-field" role="group" aria-label="Color">
+            {SWATCHES.map((c) => (
+              <button
+                key={c}
+                type="button"
+                className={`swatch${style.color === c ? ' swatch-active' : ''}`}
+                style={{ background: c }}
+                aria-label={`Color ${c}`}
+                aria-pressed={style.color === c}
+                onClick={() => setToolStyle(styleTool, { color: c })}
+              />
+            ))}
+            <input
+              type="color"
+              value={style.color}
+              onChange={(e) => setToolStyle(styleTool, { color: e.target.value })}
+              aria-label="Custom color"
+              className="swatch-custom"
+            />
+          </span>
+          {!['comment', 'link', 'text-highlight'].includes(styleTool) && (
+            <label className="toolbar-field">
+              <span>Width</span>
+              <input
+                type="range"
+                min={1}
+                max={24}
+                step={0.5}
+                value={style.thickness}
+                onChange={(e) => setToolStyle(styleTool, { thickness: Number(e.target.value) })}
+                aria-label="Stroke thickness"
+              />
+              <span className="muted">{style.thickness}pt</span>
+            </label>
+          )}
+          <label className="toolbar-field">
+            <span>Opacity</span>
+            <input
+              type="range"
+              min={0.05}
+              max={1}
+              step={0.05}
+              value={style.opacity}
+              onChange={(e) => setToolStyle(styleTool, { opacity: Number(e.target.value) })}
+              aria-label="Opacity"
+            />
+            <span className="muted">{Math.round(style.opacity * 100)}%</span>
+          </label>
+          {styleTool === 'rect' && (
+            <label className="toolbar-field">
+              <input
+                type="checkbox"
+                checked={style.fill ?? false}
+                onChange={(e) => setToolStyle('rect', { fill: e.target.checked })}
+                aria-label="Filled rectangle"
+              />
+              <span>Filled</span>
+            </label>
+          )}
+        </>
+      )}
+
+      <span className="navbar-spacer" />
+
+      <span className="navbar-group" role="group" aria-label={`Page ${currentPage + 1} history`}>
+        <button
+          type="button"
+          className="btn btn-small"
+          onClick={() => undo(currentPage)}
+          disabled={!canUndo(currentPage)}
+          aria-label="Undo on this page"
+          title="Undo (Ctrl+Z)"
+          data-testid="undo"
+        >
+          ↶ Undo
+        </button>
+        <button
+          type="button"
+          className="btn btn-small"
+          onClick={() => redo(currentPage)}
+          disabled={!canRedo(currentPage)}
+          aria-label="Redo on this page"
+          title="Redo (Ctrl+Shift+Z)"
+          data-testid="redo"
+        >
+          ↷ Redo
+        </button>
+        <button
+          type="button"
+          className="btn btn-small"
+          onClick={clearPage}
+          disabled={pageAnnotations.length === 0}
+          aria-label="Clear all annotations on this page"
+          data-testid="clear-page"
+        >
+          Clear page
+        </button>
+      </span>
+    </div>
+  );
+}

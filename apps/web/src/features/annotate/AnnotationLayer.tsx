@@ -614,7 +614,9 @@ export function AnnotationLayer({ pageIndex, pageSize, viewport, cssWidth, cssHe
   return (
     <div
       ref={wrapperRef}
-      style={{ position: 'absolute', inset: 0, zIndex: 3 }}
+      // §1.2 routing: when a text-markup tool is active the text layer owns pointer events, so
+      // this whole layer opts out (widget-layer children opt back in individually).
+      style={{ position: 'absolute', inset: 0, zIndex: 3, pointerEvents: interactive ? 'auto' : 'none' }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}

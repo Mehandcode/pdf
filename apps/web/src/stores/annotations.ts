@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import type { Command } from '@pdfsuite/pdf-engine';
 import type { Annotation, PageRef, ToolId } from '@pdfsuite/shared';
-import { getEngineContext } from '../engine/EngineContext';
+import { getEngineContext, hasEngineContext } from '../engine/EngineContext';
 import { useProjectStore } from './project';
 
 export interface ToolStyle {
@@ -101,11 +101,13 @@ export const useAnnotationsStore = create<AnnotationsState>((set, get) => ({
   },
 
   canUndo(page) {
-    return getEngineContext().annotationOps.canUndo(page);
+    // The editor UI renders while the EngineContext is still being created (project load in
+    // flight) — report "nothing to undo" instead of throwing.
+    return hasEngineContext() && getEngineContext().annotationOps.canUndo(page);
   },
 
   canRedo(page) {
-    return getEngineContext().annotationOps.canRedo(page);
+    return hasEngineContext() && getEngineContext().annotationOps.canRedo(page);
   },
 
   setSelection(ids) {
