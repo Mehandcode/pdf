@@ -9,11 +9,14 @@ import type { EntitlementsDTO, ToolId } from '@pdfsuite/shared';
 import { entitlementsApi, projectsApi } from '../../api/client';
 import { destroyEngineContext, type EngineContext, type NavMeta } from '../../engine/EngineContext';
 import { useAnnotationsStore } from '../../stores/annotations';
+import { useOrganizerStore } from '../../stores/organizer';
 import { useProjectStore } from '../../stores/project';
 import { useViewerStore, type ActiveTool } from '../../stores/viewer';
 import { AnnotateToolbar, TOOL_DEFS } from '../annotate/AnnotateToolbar';
 import { AnnotationSidebar } from '../annotate/AnnotationSidebar';
 import { SignatureDialog } from '../annotate/SignatureDialog';
+import { ExportDialog } from '../export';
+import { ThumbnailGrid } from '../organizer';
 import { loadEditor } from './editorLoader';
 import { NavBar } from './NavBar';
 import { NavigationBridge } from './navigationController';
@@ -55,6 +58,8 @@ export function EditorPage(): JSX.Element {
   const [entitlements, setEntitlements] = useState<EntitlementsDTO | null>(null);
   const [upsellTool, setUpsellTool] = useState<ToolId | null>(null);
   const [signatureOpen, setSignatureOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const organizerOpen = useOrganizerStore((s) => s.open);
 
   const posRef = useRef<ViewerPos>({ page: 0, scrollFrac: 0 });
   const bridgeRef = useRef<NavigationBridge<NavMeta> | null>(null);
@@ -120,6 +125,7 @@ export function EditorPage(): JSX.Element {
       useAnnotationsStore.getState().reset();
       useViewerStore.getState().reset();
       useProjectStore.getState().reset();
+      useOrganizerStore.getState().reset();
     };
   }, [id, startLoad]);
 
@@ -392,6 +398,8 @@ export function EditorPage(): JSX.Element {
         onAdjacent={(d) => adjacent(useViewerStore.getState().currentPage + d)}
         onSave={onSave}
         onSaveAs={onSaveAs}
+        onOpenOrganizer={() => useOrganizerStore.getState().setOpen(true)}
+        onOpenExport={() => setExportOpen(true)}
       />
       <AnnotateToolbar
         allowedTools={allowedTools}
@@ -444,6 +452,12 @@ export function EditorPage(): JSX.Element {
       )}
 
       {signatureOpen && <SignatureDialog onClose={() => setSignatureOpen(false)} />}
+
+      {engine && organizerOpen && <ThumbnailGrid engine={engine} maxPages={entitlements ? entitlements.limits.maxPages : null} />}
+
+      {engine && exportOpen && (
+        <ExportDialog engine={engine} entitlements={entitlements} onClose={() => setExportOpen(false)} />
+      )}
 
       {saveState === 'conflict' && (
         <div className="modal-backdrop">

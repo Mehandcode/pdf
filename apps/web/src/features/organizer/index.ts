@@ -1,5 +1,8 @@
-// Organizer feature (Phase 3C — Stage 4, docs/architecture/01-frontend-pdf-engine.md):
-// thumbnail grid, drag-drop reorder, multi-select moves, rotate/duplicate/delete, merge.
-// TODO(Phase 3C): ThumbnailGrid, PagePanel, drag-and-drop controller — wired to
-// `useOrganizerStore` (../../stores/organizer.ts) and `@pdfsuite/pdf-engine` pageSequence.ts.
-export {};
+// Organizer feature (Stage 4, docs/architecture/01-frontend-pdf-engine.md §11): thumbnail grid,
+// drag-drop reorder, multi-select moves, rotate/duplicate/delete, merge-insert.
+export { ThumbnailGrid, type ThumbnailGridProps } from './ThumbnailGrid';
+export { OrganizerToolbar } from './OrganizerToolbar';
+export { InsertPagesDialog } from './InsertPagesDialog';
+export { computeDropIndex, isNoopDrop } from './dragReorder';
+export { ThumbnailCache } from './thumbnailCache';
+export { ConcurrencyQueue } from './renderQueue';

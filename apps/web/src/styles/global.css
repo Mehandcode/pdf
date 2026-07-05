@@ -730,3 +730,236 @@ a {
   cursor: crosshair;
   max-width: 100%;
 }
+
+/* ---------------------------------------------------------------------------
+ * Organizer (Stage 4)
+ * ------------------------------------------------------------------------- */
+
+.organizer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--color-bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.organizer-rail {
+  width: 200px;
+  flex: none;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.organizer-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.organizer-toolbar {
+  flex-wrap: wrap;
+}
+
+.organizer-grid {
+  flex: 1;
+  overflow: auto;
+  padding: 1rem;
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 12px;
+  outline: none;
+}
+
+.organizer-grid-rail {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  padding: 0.5rem;
+  gap: 8px;
+}
+
+.organizer-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 6px;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background: var(--color-surface);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.organizer-cell:hover {
+  border-color: var(--color-border);
+}
+
+.organizer-cell-selected {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+}
+
+.organizer-cell-dragging {
+  opacity: 0.5;
+}
+
+.organizer-cell-stripe {
+  position: absolute;
+  left: 2px;
+  top: 6px;
+  bottom: 6px;
+  width: 4px;
+  border-radius: 2px;
+}
+
+.organizer-cell-canvas-wrap {
+  position: relative;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.organizer-cell-label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  max-width: 100%;
+}
+
+.organizer-cell-position {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.organizer-cell-provenance {
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 8rem;
+}
+
+.organizer-rotation-badge {
+  background: color-mix(in srgb, var(--color-warning) 20%, transparent);
+  color: var(--color-warning);
+  padding: 0.05rem 0.4rem;
+}
+
+.organizer-cell-actions {
+  display: flex;
+  gap: 0.2rem;
+  opacity: 0;
+}
+
+.organizer-cell:hover .organizer-cell-actions,
+.organizer-cell:focus-within .organizer-cell-actions {
+  opacity: 1;
+}
+
+.organizer-drop-indicator {
+  position: absolute;
+  width: 3px;
+  background: var(--color-primary);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.organizer-insert-page-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  gap: 0.3rem;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.organizer-insert-page-item {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+}
+
+/* ---------------------------------------------------------------------------
+ * Compare (Stage 6)
+ * ------------------------------------------------------------------------- */
+
+.compare-results {
+  max-width: 1200px;
+}
+
+.compare-side-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.compare-side-by-side {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+.compare-unified {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 1rem;
+}
+
+.compare-page-canvas-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.compare-page-canvas-inner {
+  position: relative;
+  background: #fff;
+  box-shadow: var(--shadow);
+  width: fit-content;
+}
+
+.compare-page-canvas {
+  display: block;
+}
+
+.compare-page-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.compare-deletions-gutter {
+  max-height: 480px;
+  overflow-y: auto;
+}
+
+.compare-stop-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.compare-stop-active {
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .compare-side-by-side,
+  .compare-unified {
+    grid-template-columns: 1fr;
+  }
+}

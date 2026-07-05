@@ -19,6 +19,8 @@ export interface NavBarProps {
   onAdjacent(delta: 1 | -1): void;
   onSave(): void;
   onSaveAs(): void;
+  onOpenOrganizer(): void;
+  onOpenExport(): void;
 }
 
 export function NavBar({
@@ -34,6 +36,8 @@ export function NavBar({
   onAdjacent,
   onSave,
   onSaveAs,
+  onOpenOrganizer,
+  onOpenExport,
 }: NavBarProps): JSX.Element {
   const currentPage = useViewerStore((s) => s.currentPage);
   const pageCount = useViewerStore((s) => s.pageCount);
@@ -186,6 +190,15 @@ export function NavBar({
       >
         Annotations
       </button>
+      <button type="button" className="btn btn-small" onClick={onOpenOrganizer} data-testid="toggle-organizer">
+        Organize
+      </button>
+      <button type="button" className="btn btn-small" onClick={onOpenExport} data-testid="open-export">
+        Export…
+      </button>
+      <Link className="btn btn-small" to="/compare">
+        Compare
+      </Link>
       <button
         type="button"
         className="btn btn-small"

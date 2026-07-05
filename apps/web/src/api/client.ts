@@ -27,6 +27,9 @@ import {
   CreateDocumentResponseSchema,
   type LatestAutosaveDTO,
   LatestAutosaveDTOSchema,
+  type ConsumeRequest,
+  type ConsumeResponse,
+  ConsumeResponseSchema,
 } from '@pdfsuite/shared';
 
 const API_BASE = '/api';
@@ -233,6 +236,11 @@ export const projectsApi = {
 export const entitlementsApi = {
   me(): Promise<EntitlementsDTO> {
     return request('/entitlements/me', { method: 'GET' }, EntitlementsDTOSchema);
+  },
+  /** Grant-before-engine metering (02-export-compare.md §4.2/§6.4). Throws `ApiError('LIMIT_EXCEEDED', …)`
+   * (403) with `details: {limit, used, resetsAt}` when the plan cap is hit. */
+  consume(metric: ConsumeRequest['metric']): Promise<ConsumeResponse> {
+    return request('/entitlements/consume', { method: 'POST', body: { metric } }, ConsumeResponseSchema);
   },
 };
 
