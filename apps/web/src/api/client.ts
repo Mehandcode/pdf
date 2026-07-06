@@ -23,6 +23,8 @@ import {
   type BillingDTO,
   BillingDTOSchema,
   type SaveProjectRequest,
+  type CreateAssetResponse,
+  CreateAssetResponseSchema,
   type CreateDocumentResponse,
   CreateDocumentResponseSchema,
   type LatestAutosaveDTO,
@@ -205,6 +207,20 @@ export const projectsApi = {
     const form = new FormData();
     form.set('document', file, file.name);
     return request(`/projects/${id}/documents`, { method: 'POST', formData: form }, CreateDocumentResponseSchema);
+  },
+  /** Uploads an inserted-image asset (WS2). Server validates PNG/JPEG + caps size/count. */
+  uploadAsset(id: string, file: File): Promise<CreateAssetResponse> {
+    const form = new FormData();
+    form.set('asset', file, file.name);
+    return request(`/projects/${id}/assets`, { method: 'POST', formData: form }, CreateAssetResponseSchema);
+  },
+  /** Absolute URL for an inserted-image asset's bytes (for <img>/canvas rendering). */
+  assetContentUrl(id: string, assetId: string): string {
+    return buildUrl(`/projects/${id}/assets/${assetId}/content`);
+  },
+  /** Fetches an inserted-image asset's raw bytes (for export embedding). */
+  getAssetContent(id: string, assetId: string): Promise<ArrayBuffer> {
+    return requestBinary(`/projects/${id}/assets/${assetId}/content`);
   },
   /** Premium-only recovery snapshot (204 = none stored). Does not touch the `projects` row. */
   autosave(id: string, payload: ProjectPayload): Promise<void> {
