@@ -9,6 +9,7 @@ import type { EntitlementsDTO, ToolId } from '@pdfsuite/shared';
 import { entitlementsApi, projectsApi } from '../../api/client';
 import { destroyEngineContext, type EngineContext, type NavMeta } from '../../engine/EngineContext';
 import { useAnnotationsStore } from '../../stores/annotations';
+import { useObjectsStore } from '../../stores/objects';
 import { useOrganizerStore } from '../../stores/organizer';
 import { useProjectStore } from '../../stores/project';
 import { useViewerStore, type ActiveTool } from '../../stores/viewer';
@@ -40,6 +41,7 @@ const TOOL_MNEMONICS: Record<string, ActiveTool> = {
   g: 'signature',
   e: 'eraser',
   y: 'highlight',
+  i: 'image',
 };
 
 declare global {
@@ -220,8 +222,8 @@ export function EditorPage(): JSX.Element {
   const trySelectTool = useCallback(
     (tool: ActiveTool): void => {
       const vs = useViewerStore.getState();
-      // 'highlight' is a free web-only preset (commits as rect) — never plan-gated.
-      if (tool === 'select' || tool === 'eraser' || tool === 'highlight') {
+      // 'highlight' (rect preset) and 'image' (object mode) are web-only modes — never plan-gated.
+      if (tool === 'select' || tool === 'eraser' || tool === 'highlight' || tool === 'image') {
         vs.setActiveTool(tool);
         return;
       }
@@ -301,7 +303,11 @@ export function EditorPage(): JSX.Element {
       }
       if (mod && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
-        if (e.shiftKey) as.redo(page);
+        if (vs.activeTool === 'image') {
+          const os = useObjectsStore.getState();
+          if (e.shiftKey) os.redo();
+          else os.undo();
+        } else if (e.shiftKey) as.redo(page);
         else as.undo(page);
         return;
       }
@@ -367,12 +373,19 @@ export function EditorPage(): JSX.Element {
           vs.setZoomMode({ kind: 'percent', value: stepZoomPercent(vs.zoom * 100, -1) });
           return;
         case 'Delete':
-        case 'Backspace':
+        case 'Backspace': {
           e.preventDefault();
-          deleteSelection();
+          if (vs.activeTool === 'image') {
+            const os = useObjectsStore.getState();
+            if (os.selectedId) os.remove(os.selectedId);
+          } else deleteSelection();
           return;
+        }
         case 'Escape':
-          if (as.selection.length > 0) as.setSelection([]);
+          if (vs.activeTool === 'image') {
+            if (vs.pendingImageAsset) useViewerStore.getState().setPendingImageAsset(null);
+            else useObjectsStore.getState().select(null);
+          } else if (as.selection.length > 0) as.setSelection([]);
           else vs.setActiveTool('select');
           return;
         default:

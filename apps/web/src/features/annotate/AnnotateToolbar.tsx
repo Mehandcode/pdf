@@ -6,6 +6,7 @@ import { Fragment } from 'react';
 import type { ToolId } from '@pdfsuite/shared';
 import { useAnnotationsStore, type StyleToolId } from '../../stores/annotations';
 import { useViewerStore, type ActiveTool } from '../../stores/viewer';
+import { ImageToolControls } from './ImageToolControls';
 
 export const TOOL_DEFS: { id: ToolId; label: string; icon: string; key: string }[] = [
   { id: 'pen', label: 'Pen', icon: '✏️', key: 'P' },
@@ -72,7 +73,8 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
     applyCommand({ kind: 'clearPage', page: currentPage, removed: pageAnnotations });
   };
 
-  const styleTool: StyleToolId | null = activeTool !== 'select' && activeTool !== 'eraser' ? activeTool : null;
+  const styleTool: StyleToolId | null =
+    activeTool !== 'select' && activeTool !== 'eraser' && activeTool !== 'image' ? activeTool : null;
   const style = styleTool ? toolStyles[styleTool] : null;
 
   const toolButton = (id: ActiveTool, label: string, icon: string, keyHint: string, locked = false): JSX.Element => (
@@ -84,8 +86,8 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
       aria-label={`${label}${locked ? ' (premium)' : ''}`}
       title={`${label} (${keyHint})${locked ? ' — Premium plan required' : ''}`}
       onClick={() => {
-        // 'highlight' is a free web-only preset (commits as rect) — never gated, set directly.
-        if (id === 'select' || id === 'eraser' || id === 'highlight') setActiveTool(id);
+        // 'highlight'/'image' are web-only modes (not payload ToolIds) — never gated, set directly.
+        if (id === 'select' || id === 'eraser' || id === 'highlight' || id === 'image') setActiveTool(id);
         else pickTool(id);
       }}
       data-testid={`tool-${id}`}
@@ -110,6 +112,7 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
         </Fragment>
       ))}
       {toolButton('eraser', 'Eraser', '⌫', 'E')}
+      {toolButton('image', 'Insert image', '🖼', 'I')}
 
       <span className="toolbar-sep" aria-hidden="true" />
 
@@ -193,6 +196,8 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
           )}
         </>
       )}
+
+      {activeTool === 'image' && <ImageToolControls />}
 
       <span className="navbar-spacer" />
 

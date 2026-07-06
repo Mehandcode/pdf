@@ -5,8 +5,8 @@ import type { Annotation, ToolId } from '@pdfsuite/shared';
 import type { ToolStyle } from '../../stores/annotations';
 import type { ActiveTool } from '../../stores/viewer';
 
-/** UI tools that actually create an annotation (excludes select/eraser). */
-export type CommitTool = Exclude<ActiveTool, 'select' | 'eraser'>;
+/** UI tools that actually create an annotation (excludes select/eraser and the image mode). */
+export type CommitTool = Exclude<ActiveTool, 'select' | 'eraser' | 'image'>;
 
 /** The canonical ToolId a web tool commits as. Highlight → rect; everything else is itself. */
 export function committedTool(active: CommitTool): ToolId {

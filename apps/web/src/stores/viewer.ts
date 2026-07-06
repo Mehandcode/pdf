@@ -4,7 +4,7 @@
 // §12.1 — this store just mirrors what UI needs to re-render for: button enablement via
 // `navVersion`, the current page indicator, etc).
 import { create } from 'zustand';
-import type { Pt, ToolId } from '@pdfsuite/shared';
+import type { AssetRefDTO, Pt, ToolId } from '@pdfsuite/shared';
 import { stepIndex, type FindHit } from '../features/viewer/findController';
 
 export type ZoomMode = { kind: 'percent'; value: number } | { kind: 'fit-width' } | { kind: 'fit-page' };
@@ -22,7 +22,8 @@ export const MAX_ZOOM = 8;
 
 // 'highlight' (WS1 S3) is a WEB-ONLY tool id — it never reaches the payload; it commits as a
 // canonical filled, border-less rect. See features/annotate/commit.ts (single exit point).
-export type ActiveTool = ToolId | 'select' | 'eraser' | 'highlight';
+// 'image' (WS2) is the web-only insert/edit-image mode owned by ObjectLayer.
+export type ActiveTool = ToolId | 'select' | 'eraser' | 'highlight' | 'image';
 
 export interface ScrollRequest {
   page: number;
@@ -42,6 +43,8 @@ interface ViewerState {
   sidebarOpen: boolean;
   scrollRequest: ScrollRequest | null;
   pendingSignature: PendingSignature | null;
+  // WS2 — an uploaded image awaiting placement (ObjectLayer places it on the next page click).
+  pendingImageAsset: AssetRefDTO | null;
   // Find (WS1 S6). Matches are ephemeral — never saved; cleared on close.
   findOpen: boolean;
   findQuery: string;
@@ -60,6 +63,7 @@ interface ViewerState {
   clearScrollRequest(): void;
   setPendingSignature(sig: PendingSignature | null): void;
   clearPendingSignature(): void;
+  setPendingImageAsset(asset: AssetRefDTO | null): void;
   openFind(): void;
   closeFind(): void;
   setFindQuery(q: string): void;
@@ -81,6 +85,7 @@ const initial = {
   sidebarOpen: false,
   scrollRequest: null as ScrollRequest | null,
   pendingSignature: null as PendingSignature | null,
+  pendingImageAsset: null as AssetRefDTO | null,
   findOpen: false,
   findQuery: '',
   findMatches: [] as FindHit[],
@@ -126,6 +131,9 @@ export const useViewerStore = create<ViewerState>((set) => ({
   },
   clearPendingSignature() {
     set({ pendingSignature: null });
+  },
+  setPendingImageAsset(pendingImageAsset) {
+    set({ pendingImageAsset });
   },
   openFind() {
     set({ findOpen: true });

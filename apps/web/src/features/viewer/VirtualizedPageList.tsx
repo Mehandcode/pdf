@@ -22,6 +22,7 @@ import { useAnnotationsStore } from '../../stores/annotations';
 import { useSessionStore } from '../../stores/session';
 import { useViewerStore } from '../../stores/viewer';
 import { AnnotationLayer } from '../annotate/AnnotationLayer';
+import { ObjectLayer } from '../annotate/ObjectLayer';
 import { mergeLineFragments } from '../annotate/toolGeometry';
 import { PageCanvas, type PageCanvasHandle } from './PageCanvas';
 import { PageWindowManager } from './PageWindowManager';
@@ -96,6 +97,7 @@ export const VirtualizedPageList = forwardRef<PageListHandle, VirtualizedPageLis
   const [containerSize, setContainerSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const markupActive = TEXT_MARKUP_TOOLS.has(activeTool);
+  const imageMode = activeTool === 'image';
   const estimate = useMemo(() => estimatePageSize(sizes), [sizes]);
 
   const sizeOf = useCallback(
@@ -409,6 +411,7 @@ export const VirtualizedPageList = forwardRef<PageListHandle, VirtualizedPageLis
           register={registerShell}
           unregister={unregisterShell}
           markupActive={markupActive}
+          imageMode={imageMode}
         />,
       );
     }
@@ -446,6 +449,7 @@ interface PageShellProps {
   register(index: number, handle: ShellHandle): void;
   unregister(index: number): void;
   markupActive: boolean;
+  imageMode: boolean;
 }
 
 function PageShell({
@@ -459,6 +463,7 @@ function PageShell({
   register,
   unregister,
   markupActive,
+  imageMode,
 }: PageShellProps): JSX.Element {
   const elRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<PageCanvasHandle | null>(null);
@@ -543,13 +548,21 @@ function PageShell({
         <PageCanvas ref={canvasRef} />
       </div>
       <TextLayer page={pageProxy} viewport={viewport} zoom={zoom} pointerEventsAuto={markupActive} />
+      <ObjectLayer
+        pageIndex={index}
+        pageSize={size}
+        viewport={viewport ? asViewportLike(viewport) : null}
+        cssWidth={cssW}
+        cssHeight={cssH}
+        interactive={imageMode}
+      />
       <AnnotationLayer
         pageIndex={index}
         pageSize={size}
         viewport={viewport ? asViewportLike(viewport) : null}
         cssWidth={cssW}
         cssHeight={cssH}
-        interactive={!markupActive}
+        interactive={!markupActive && !imageMode}
       />
     </div>
   );
