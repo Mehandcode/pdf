@@ -1,7 +1,7 @@
 // Drizzle table definitions — mirrors foundation §4.2 DDL EXACTLY. The SQL in the foundation
 // doc is normative; this file (and the generated migrations/) must match it.
 import { sql } from 'drizzle-orm';
-import type { Annotation, PageRef, ProjectPayload } from '@pdfsuite/shared';
+import type { Annotation, DocObject, PageRef, ProjectPayload } from '@pdfsuite/shared';
 import {
   bigint,
   boolean,
@@ -121,6 +121,8 @@ export const projects = pgTable(
     name: text('name').notNull(),
     pages: jsonb('pages').notNull().default([]).$type<PageRef[]>(),
     annotations: jsonb('annotations').notNull().default([]).$type<Annotation[]>(),
+    // WS2 — non-annotation page objects (inserted images; WS3/WS4 add blur/redaction/text).
+    objects: jsonb('objects').notNull().default([]).$type<DocObject[]>(),
     settings: jsonb('settings').notNull().default({}).$type<Record<string, unknown>>(),
     docMetadata: jsonb('doc_metadata').notNull().default({}).$type<ProjectPayload['docMetadata']>(),
     schemaVersion: integer('schema_version').notNull().default(1),

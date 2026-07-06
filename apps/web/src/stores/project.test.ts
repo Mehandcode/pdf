@@ -34,11 +34,12 @@ function dto(updatedAt: string): ProjectDTO {
     name: 'Test project',
     pages: [pageRef()],
     annotations: [],
+    objects: [],
     settings: { custom: 'kept' },
     docMetadata: {},
     schemaVersion: 1,
     documents: [
-      { id: DOC_ID, role: 'primary', filename: 'a.pdf', sizeBytes: 10, pageCount: 1, sha256: 'x' },
+      { id: DOC_ID, role: 'primary', filename: 'a.pdf', sizeBytes: 10, pageCount: 1, sha256: 'x', sourceType: 'pdf' },
     ],
     createdAt: '2026-07-01T00:00:00.000Z',
     updatedAt,

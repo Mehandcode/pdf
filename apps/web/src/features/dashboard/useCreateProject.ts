@@ -32,6 +32,7 @@ export async function createProjectFromFile(file: File, name: string): Promise<P
       rotation: 0 as const,
     })),
     annotations: [],
+    objects: [],
     settings: {},
     docMetadata: {},
     schemaVersion: 1 as const,

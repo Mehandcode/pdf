@@ -22,6 +22,7 @@ function payloadForPages(pageCount: number, placeholderDocId = randomUUID()): Pr
       rotation: 0 as const,
     })),
     annotations: [],
+    objects: [],
     settings: {},
     docMetadata: {},
     schemaVersion: 1 as const,
@@ -344,6 +345,42 @@ describe('projects', () => {
 
     const list = await t.app.inject({ method: 'GET', url: '/api/projects', cookies: { sid: owner.sid } });
     expect(list.json().projects[0].lastOpenedAt).toBeNull();
+  });
+
+  it('persists objects[] across save and reload', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+
+    const obj = {
+      id: randomUUID(),
+      type: 'image',
+      page: 0,
+      bounds: { x: 10, y: 10, width: 50, height: 40 },
+      rotation: 0,
+      opacity: 1,
+      asset: { assetId: randomUUID(), sha256: 'abc', mime: 'image/png', naturalWidth: 100, naturalHeight: 80 },
+    };
+
+    const save = await t.app.inject(
+      authedRequest(session, {
+        method: 'PUT',
+        url: `/api/projects/${dto.id}`,
+        payload: { ...dto, objects: [obj], baseUpdatedAt: dto.updatedAt },
+      }),
+    );
+    expect(save.statusCode).toBe(200);
+    expect(save.json().objects).toHaveLength(1);
+
+    const get = await t.app.inject({ method: 'GET', url: `/api/projects/${dto.id}`, cookies: { sid: session.sid } });
+    expect(get.json().objects[0].type).toBe('image');
+    expect(get.json().objects[0].id).toBe(obj.id);
+  });
+
+  it('a fresh project reports an empty objects array', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    expect(created.json().objects).toEqual([]);
   });
 
   it('fetches document content by id with the right content-type', async () => {

@@ -71,6 +71,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       name: dto.name,
       pages,
       annotations,
+      // WS2: preserve page objects across saves. Once an objects store lands (image insertion),
+      // read live objects here instead of the last-loaded DTO's.
+      objects: dto.objects,
       // Client-pinned settings keys (§12.5); unknown keys preserved round-trip via the spread.
       settings: {
         ...dto.settings,

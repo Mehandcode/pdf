@@ -44,6 +44,7 @@ function toDocumentRefDTO(doc: DocumentRow, role: 'primary' | 'merged'): Documen
     sizeBytes: doc.sizeBytes,
     pageCount: doc.pageCount,
     sha256: doc.sha256,
+    sourceType: 'pdf', // WS2: image documents (sourceType 'image') land with the asset/import work
   };
 }
 
@@ -53,6 +54,7 @@ function toProjectDTO(row: ProjectRow, docs: DocumentRefDTO[]): ProjectDTO {
     name: row.name,
     pages: row.pages,
     annotations: row.annotations,
+    objects: row.objects,
     settings: row.settings,
     docMetadata: row.docMetadata,
     schemaVersion: 1,
@@ -231,6 +233,7 @@ export async function createProject(
         name: payload.name,
         pages: payload.pages,
         annotations: payload.annotations,
+        objects: payload.objects,
         settings: payload.settings,
         docMetadata: payload.docMetadata,
         schemaVersion: 1,
@@ -290,6 +293,7 @@ export async function saveProject(
         name: input.payload.name,
         pages: input.payload.pages,
         annotations: input.payload.annotations,
+        objects: input.payload.objects,
         settings: input.payload.settings,
         docMetadata: input.payload.docMetadata,
         updatedAt: now,
@@ -337,6 +341,7 @@ export async function copyProject(
         name,
         pages: source.pages,
         annotations: source.annotations,
+        objects: source.objects,
         settings: source.settings,
         docMetadata: source.docMetadata,
         schemaVersion: 1,
@@ -512,6 +517,7 @@ export async function restoreRevision(
         name: payload.name,
         pages: payload.pages,
         annotations: payload.annotations,
+        objects: payload.objects,
         settings: payload.settings,
         docMetadata: payload.docMetadata,
         updatedAt: new Date(),

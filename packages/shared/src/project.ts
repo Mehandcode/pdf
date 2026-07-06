@@ -1,6 +1,7 @@
 // ---- project.ts (foundation §4.5, §5.2) ----
 import { z } from 'zod';
 import { AnnotationSchema } from './annotations';
+import { DocObjectSchema } from './objects';
 
 export const PageRefSchema = z.object({
   id: z.string().uuid(), // stable identity of this page slot, client-generated
@@ -16,6 +17,7 @@ export const ProjectPayloadSchema = z.object({
   name: z.string().min(1).max(200),
   pages: z.array(PageRefSchema).min(1),
   annotations: z.array(AnnotationSchema),
+  objects: z.array(DocObjectSchema).default([]), // WS2 — non-annotation page objects (images, …)
   settings: z.record(z.unknown()).default({}), // viewer prefs; opaque to server
   docMetadata: z
     .object({
@@ -38,8 +40,23 @@ export const DocumentRefDTOSchema = z.object({
   sizeBytes: z.number(),
   pageCount: z.number(),
   sha256: z.string(),
+  sourceType: z.enum(['pdf', 'image']).default('pdf'), // WS2 — 'image' docs wrap to a 1-page PDF on load
 });
 export type DocumentRefDTO = z.infer<typeof DocumentRefDTOSchema>;
+
+// WS2 — inserted-image asset (project_assets row). Bytes are streamed via the assets endpoint.
+export const AssetRefDTOSchema = z.object({
+  id: z.string().uuid(),
+  mime: z.enum(['image/png', 'image/jpeg']),
+  sizeBytes: z.number(),
+  sha256: z.string(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+export type AssetRefDTO = z.infer<typeof AssetRefDTOSchema>;
+
+export const CreateAssetResponseSchema = z.object({ asset: AssetRefDTOSchema });
+export type CreateAssetResponse = z.infer<typeof CreateAssetResponseSchema>;
 
 export const ProjectDTOSchema = ProjectPayloadSchema.extend({
   id: z.string().uuid(),
