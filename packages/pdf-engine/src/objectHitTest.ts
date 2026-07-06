@@ -1,0 +1,19 @@
+// objectHitTest.ts (WS2) — pick the topmost page object under a point. Objects paint in array
+// order (later = on top), so we scan in reverse and return the first hit. Pure + Node-testable.
+import type { DocObject, Pt } from '@pdfsuite/shared';
+import { pointInBoundsRotated } from './objectGeometry';
+
+/** Bounds of any DocObject variant (all current variants carry `bounds`). */
+export function objectBounds(o: DocObject): DocObject['bounds'] {
+  return o.bounds;
+}
+
+/** Topmost object on `page` whose (rotation-aware) footprint contains `pt`, or null. */
+export function topmostObjectAt(objects: readonly DocObject[], page: number, pt: Pt): DocObject | null {
+  for (let i = objects.length - 1; i >= 0; i--) {
+    const o = objects[i];
+    if (o.page !== page) continue;
+    if (pointInBoundsRotated(o.bounds, o.rotation, pt)) return o;
+  }
+  return null;
+}
