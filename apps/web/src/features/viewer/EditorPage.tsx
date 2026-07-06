@@ -49,6 +49,7 @@ declare global {
     /** Test hook (read-only) used by the Playwright e2e suite. */
     __pdfsuite?: {
       annotations(): unknown[];
+      objects(): unknown[];
       currentPage(): number;
       loaded(): boolean;
     };
@@ -139,6 +140,7 @@ export function EditorPage(): JSX.Element {
   useEffect(() => {
     window.__pdfsuite = {
       annotations: () => useAnnotationsStore.getState().annotations,
+      objects: () => useObjectsStore.getState().objects,
       currentPage: () => useViewerStore.getState().currentPage,
       loaded: () => engine !== null,
     };
