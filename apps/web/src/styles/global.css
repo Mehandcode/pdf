@@ -963,3 +963,62 @@ a {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============ Recent Files hero (WS1 S1) ============ */
+.recent-section {
+  margin-bottom: 1.75rem;
+}
+.recent-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 1rem;
+}
+.recent-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  width: 100%;
+  text-align: left;
+  padding: 1.1rem 1.15rem 1rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-top: 3px solid var(--color-primary);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  transition: box-shadow 140ms ease, transform 140ms ease, border-color 140ms ease;
+}
+.recent-card:hover {
+  border-color: var(--color-primary);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+  transform: translateY(-2px);
+}
+.recent-card:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.recent-card-icon {
+  width: 1.9rem;
+  height: 1.9rem;
+  color: var(--color-primary);
+  margin-bottom: 0.15rem;
+}
+.recent-card-name {
+  font-weight: 650;
+  font-size: 1.02rem;
+  color: var(--color-text);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.recent-card-meta {
+  font-size: 0.82rem;
+  color: var(--color-text-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .recent-card { transition: none; }
+  .recent-card:hover { transform: none; }
+}

@@ -1,15 +1,20 @@
+// Home / Recent Files — the first screen an authenticated user sees (WS1 S1). Evolution of the
+// former DashboardPage: a Recent Files hero on top, then every previous dashboard section
+// (create, all-projects, usage, subscription) preserved below. Data-fetching container; the
+// hero itself is the pure, tested RecentFiles component.
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { EntitlementsDTO, ProjectSummaryDTO } from '@pdfsuite/shared';
 import { entitlementsApi, projectsApi } from '../../api/client';
 import { useSessionStore } from '../../stores/session';
-import { PlanBadge } from './PlanBadge';
-import { UsageMeters } from './UsageMeters';
-import { CreateProjectForm } from './CreateProjectForm';
-import { ProjectList } from './ProjectList';
+import { PlanBadge } from '../dashboard/PlanBadge';
+import { UsageMeters } from '../dashboard/UsageMeters';
+import { CreateProjectForm } from '../dashboard/CreateProjectForm';
+import { ProjectList } from '../dashboard/ProjectList';
 import { SubscriptionPanel } from '../billing/SubscriptionPanel';
+import { RecentFiles } from './RecentFiles';
 
-export function DashboardPage(): JSX.Element {
+export function HomePage(): JSX.Element {
   const navigate = useNavigate();
   const user = useSessionStore((s) => s.user);
   const logout = useSessionStore((s) => s.logout);
@@ -29,7 +34,7 @@ export function DashboardPage(): JSX.Element {
       setProjects(list.projects);
       setTotal(list.total);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load dashboard.');
+      setError(err instanceof Error ? err.message : 'Failed to load your documents.');
     } finally {
       setLoading(false);
     }
@@ -55,10 +60,10 @@ export function DashboardPage(): JSX.Element {
         <div className="topbar-right">
           {entitlements && <PlanBadge plan={entitlements.plan} />}
           <span className="muted">{user?.displayName}</span>
-          <Link className="btn btn-small" to="/pricing">
+          <Link className="btn btn-small" to="/pricing" title="View plans and upgrade options.">
             Pricing
           </Link>
-          <button className="btn btn-small" onClick={() => void handleLogout()}>
+          <button className="btn btn-small" onClick={() => void handleLogout()} title="Sign out of your account.">
             Log out
           </button>
         </div>
@@ -75,14 +80,7 @@ export function DashboardPage(): JSX.Element {
           <p>Loading…</p>
         ) : (
           <>
-            {entitlements && (
-              <section className="card">
-                <h2>Usage</h2>
-                <UsageMeters entitlements={entitlements} />
-              </section>
-            )}
-
-            <SubscriptionPanel />
+            <RecentFiles projects={projects} onOpen={(id) => navigate(`/project/${id}`)} />
 
             <CreateProjectForm
               disabled={atProjectLimit}
@@ -91,9 +89,18 @@ export function DashboardPage(): JSX.Element {
             />
 
             <section>
-              <h2>Your projects</h2>
+              <h2>All projects</h2>
               <ProjectList projects={projects} onChanged={() => void refresh()} />
             </section>
+
+            {entitlements && (
+              <section className="card">
+                <h2>Usage</h2>
+                <UsageMeters entitlements={entitlements} />
+              </section>
+            )}
+
+            <SubscriptionPanel />
           </>
         )}
       </main>

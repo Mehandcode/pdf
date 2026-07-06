@@ -28,7 +28,7 @@ export function RegisterPage(): JSX.Element {
     setSubmitting(true);
     try {
       await register(parsed.data.email, parsed.data.password, parsed.data.displayName);
-      navigate('/dashboard', { replace: true });
+      navigate('/', { replace: true });
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Registration failed.');
     } finally {

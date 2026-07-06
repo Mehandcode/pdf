@@ -64,6 +64,7 @@ export function ProjectList({ projects, onChanged }: ProjectListProps): JSX.Elem
             <th>Pages</th>
             <th>Annotations</th>
             <th>Updated</th>
+            <th>Opened</th>
             <th aria-label="Actions" />
           </tr>
         </thead>
@@ -71,18 +72,24 @@ export function ProjectList({ projects, onChanged }: ProjectListProps): JSX.Elem
           {projects.map((p) => (
             <tr key={p.id}>
               <td>
-                <button className="link-button" onClick={() => navigate(`/project/${p.id}`)}>
+                <button
+                  className="link-button"
+                  onClick={() => navigate(`/project/${p.id}`)}
+                  title="Open this project."
+                >
                   {p.name}
                 </button>
               </td>
               <td>{p.pageCount}</td>
               <td>{p.annotationCount}</td>
               <td>{new Date(p.updatedAt).toLocaleString()}</td>
+              <td>{p.lastOpenedAt ? new Date(p.lastOpenedAt).toLocaleString() : '—'}</td>
               <td className="row-actions">
                 <button
                   className="btn btn-small"
                   disabled={busyId === p.id}
                   onClick={() => void handleCopy(p)}
+                  title="Save a copy under a new name."
                 >
                   Save As
                 </button>
@@ -90,6 +97,7 @@ export function ProjectList({ projects, onChanged }: ProjectListProps): JSX.Elem
                   className="btn btn-small btn-danger"
                   disabled={busyId === p.id}
                   onClick={() => void handleDelete(p)}
+                  title="Delete this project permanently."
                 >
                   Delete
                 </button>

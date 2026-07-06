@@ -27,7 +27,7 @@ export function LoginPage(): JSX.Element {
     setSubmitting(true);
     try {
       await login(parsed.data.email, parsed.data.password);
-      navigate('/dashboard', { replace: true });
+      navigate('/', { replace: true });
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Login failed.');
     } finally {

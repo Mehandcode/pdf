@@ -74,7 +74,7 @@ export function NavBar({
 
   return (
     <div className="editor-navbar" role="toolbar" aria-label="Viewer navigation">
-      <Link className="btn btn-small" to="/dashboard" title="Back to dashboard">
+      <Link className="btn btn-small" to="/" title="Back to your documents.">
         ←
       </Link>
       <span className="editor-title" title={projectName}>

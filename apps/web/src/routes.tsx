@@ -3,7 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { useSessionStore } from './stores/session';
 import { LoginPage } from './features/auth/LoginPage';
 import { RegisterPage } from './features/auth/RegisterPage';
-import { DashboardPage } from './features/dashboard/DashboardPage';
+import { HomePage } from './features/home/HomePage';
 import { PricingPage } from './features/billing/PricingPage';
 import { BillingSuccessPage } from './features/billing/BillingSuccessPage';
 import { EditorPage } from './features/viewer/EditorPage';
@@ -17,7 +17,7 @@ function RequireAuth({ children }: { children: ReactNode }): JSX.Element {
 
 function RedirectIfAuthed({ children }: { children: ReactNode }): JSX.Element {
   const status = useSessionStore((s) => s.status);
-  if (status === 'authenticated') return <Navigate to="/dashboard" replace />;
+  if (status === 'authenticated') return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
@@ -51,14 +51,7 @@ export function AppRoutes(): JSX.Element {
           </RequireAuth>
         }
       />
-      <Route
-        path="/dashboard"
-        element={
-          <RequireAuth>
-            <DashboardPage />
-          </RequireAuth>
-        }
-      />
+      <Route path="/dashboard" element={<Navigate to="/" replace />} />
       <Route
         path="/project/:id"
         element={
@@ -77,11 +70,15 @@ export function AppRoutes(): JSX.Element {
       />
       <Route
         path="/"
-        element={<Navigate to={status === 'authenticated' ? '/dashboard' : '/login'} replace />}
+        element={
+          <RequireAuth>
+            <HomePage />
+          </RequireAuth>
+        }
       />
       <Route
         path="*"
-        element={<Navigate to={status === 'authenticated' ? '/dashboard' : '/login'} replace />}
+        element={<Navigate to={status === 'authenticated' ? '/' : '/login'} replace />}
       />
     </Routes>
   );
