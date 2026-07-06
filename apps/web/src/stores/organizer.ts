@@ -8,6 +8,7 @@ import type { SequenceState } from '@pdfsuite/pdf-engine';
 import type { PageRef } from '@pdfsuite/shared';
 import { getEngineContext } from '../engine/EngineContext';
 import { useAnnotationsStore } from './annotations';
+import { useObjectsStore } from './objects';
 import { useProjectStore } from './project';
 
 const SNAPSHOT_CAP = 50;
@@ -41,11 +42,14 @@ interface OrganizerState {
 
 function currentSequenceState(): SequenceState {
   const s = useAnnotationsStore.getState();
-  return { pages: s.pages, annotations: s.annotations };
+  // Objects ride along so page-sequence ops remap object.page in lockstep and the organizer's
+  // snapshot undo restores objects too (WS2).
+  return { pages: s.pages, annotations: s.annotations, objects: useObjectsStore.getState().objects };
 }
 
 function commitSequenceState(next: SequenceState): void {
   useAnnotationsStore.getState().setPagesAndAnnotations(next.pages, next.annotations);
+  useObjectsStore.getState().setFromSequence(next.objects ?? []);
   getEngineContext().annotationOps.resetAllStacks();
   useProjectStore.getState().markDirty('pages');
 }

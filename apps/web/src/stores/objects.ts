@@ -1,0 +1,125 @@
+// Objects store (WS2) — the project's page objects (inserted images now; text/blur/redaction
+// later), plus a snapshot undo/redo for object edits (add/move/resize/rotate/delete). Page-sequence
+// ops (organizer) own a separate snapshot that also carries objects and resets these stacks, exactly
+// as they reset the per-page annotation stacks. Mutations mark the project dirty; buildPayload reads
+// `objects` live from here.
+import { create } from 'zustand';
+import type { DocObject, RectPts } from '@pdfsuite/shared';
+import { useProjectStore } from './project';
+
+const SNAPSHOT_CAP = 100;
+
+/** The geometry fields an object edit can change (shared by all variants). */
+export interface ObjectPatch {
+  bounds?: RectPts;
+  rotation?: number;
+  opacity?: number;
+  processedAssetId?: string;
+}
+
+interface ObjectsState {
+  objects: DocObject[];
+  selectedId: string | null;
+  undoStack: DocObject[][];
+  redoStack: DocObject[][];
+
+  byPage(page: number): DocObject[];
+  /** Load from a project (no undo entry). */
+  hydrate(objects: DocObject[]): void;
+  /** Replace after a page-sequence op (organizer owns that undo; reset ours). */
+  setFromSequence(objects: DocObject[]): void;
+  add(obj: DocObject): void;
+  update(id: string, patch: ObjectPatch): void;
+  remove(id: string): void;
+  select(id: string | null): void;
+  undo(): boolean;
+  redo(): boolean;
+  canUndo(): boolean;
+  canRedo(): boolean;
+  reset(): void;
+}
+
+function markDirty(): void {
+  useProjectStore.getState().markDirty('objects');
+}
+
+export const useObjectsStore = create<ObjectsState>((set, get) => ({
+  objects: [],
+  selectedId: null,
+  undoStack: [],
+  redoStack: [],
+
+  byPage(page) {
+    return get().objects.filter((o) => o.page === page);
+  },
+
+  hydrate(objects) {
+    set({ objects, selectedId: null, undoStack: [], redoStack: [] });
+  },
+
+  setFromSequence(objects) {
+    set({ objects, selectedId: null, undoStack: [], redoStack: [] });
+  },
+
+  add(obj) {
+    set((s) => ({
+      undoStack: [...s.undoStack, s.objects].slice(-SNAPSHOT_CAP),
+      redoStack: [],
+      objects: [...s.objects, obj],
+      selectedId: obj.id,
+    }));
+    markDirty();
+  },
+
+  update(id, patch) {
+    set((s) => ({
+      undoStack: [...s.undoStack, s.objects].slice(-SNAPSHOT_CAP),
+      redoStack: [],
+      objects: s.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)),
+    }));
+    markDirty();
+  },
+
+  remove(id) {
+    set((s) => ({
+      undoStack: [...s.undoStack, s.objects].slice(-SNAPSHOT_CAP),
+      redoStack: [],
+      objects: s.objects.filter((o) => o.id !== id),
+      selectedId: s.selectedId === id ? null : s.selectedId,
+    }));
+    markDirty();
+  },
+
+  select(id) {
+    set({ selectedId: id });
+  },
+
+  undo() {
+    const s = get();
+    const prev = s.undoStack[s.undoStack.length - 1];
+    if (!prev) return false;
+    set({ undoStack: s.undoStack.slice(0, -1), redoStack: [...s.redoStack, s.objects], objects: prev, selectedId: null });
+    markDirty();
+    return true;
+  },
+
+  redo() {
+    const s = get();
+    const next = s.redoStack[s.redoStack.length - 1];
+    if (!next) return false;
+    set({ redoStack: s.redoStack.slice(0, -1), undoStack: [...s.undoStack, s.objects], objects: next, selectedId: null });
+    markDirty();
+    return true;
+  },
+
+  canUndo() {
+    return get().undoStack.length > 0;
+  },
+  canRedo() {
+    return get().redoStack.length > 0;
+  },
+
+  reset() {
+    set({ objects: [], selectedId: null, undoStack: [], redoStack: [] });
+  },
+}));

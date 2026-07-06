@@ -5,6 +5,7 @@
 import type { ZoomMode } from '../../stores/viewer';
 import { projectsApi } from '../../api/client';
 import { annotationsReadWrite, useAnnotationsStore } from '../../stores/annotations';
+import { useObjectsStore } from '../../stores/objects';
 import { useProjectStore } from '../../stores/project';
 import { useViewerStore } from '../../stores/viewer';
 import { createEngineContext, type EngineContext } from '../../engine/EngineContext';
@@ -39,6 +40,7 @@ export async function loadEditor(projectId: string): Promise<EngineContext> {
   for (const doc of documents) engine.docs.prefetchSizes(doc.id);
 
   useAnnotationsStore.getState().hydrate(dto.pages, dto.annotations);
+  useObjectsStore.getState().hydrate(dto.objects);
   engine.annotationOps.resetAllStacks();
 
   // Viewer state from persisted settings (§12.5).

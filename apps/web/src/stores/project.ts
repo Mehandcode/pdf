@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import type { ProjectDTO, ProjectPayload } from '@pdfsuite/shared';
 import { ApiError, projectsApi } from '../api/client';
 import { useAnnotationsStore } from './annotations';
+import { useObjectsStore } from './objects';
 import { useViewerStore } from './viewer';
 
 export type SaveState = 'idle' | 'saving' | 'conflict' | 'error';
@@ -71,9 +72,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       name: dto.name,
       pages,
       annotations,
-      // WS2: preserve page objects across saves. Once an objects store lands (image insertion),
-      // read live objects here instead of the last-loaded DTO's.
-      objects: dto.objects,
+      // WS2: live page objects (images) from the objects store, remapped in lockstep with pages.
+      objects: useObjectsStore.getState().objects,
       // Client-pinned settings keys (§12.5); unknown keys preserved round-trip via the spread.
       settings: {
         ...dto.settings,
