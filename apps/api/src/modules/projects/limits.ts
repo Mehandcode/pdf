@@ -3,8 +3,12 @@
 // pdf-lib directly (NOT pdf-engine — the server never processes PDFs beyond this validation,
 // foundation §3).
 import { PDFDocument } from 'pdf-lib';
-import type { Annotation, PageRef, PlanLimits } from '@pdfsuite/shared';
+import type { Annotation, DocObject, PageRef, PlanLimits } from '@pdfsuite/shared';
 import { ApiError } from '../../plugins/errors';
+
+// WS2 — inserted-image asset caps (server-enforced; not plan-specific for v1).
+export const MAX_ASSET_BYTES = 10 * 1024 * 1024;
+export const MAX_ASSETS_PER_PROJECT = 100;
 
 export interface PdfMeta {
   pageCount: number;
@@ -126,6 +130,102 @@ export function checkAnnotationPageBinding(annotations: Annotation[], pageCount:
         annotationId: a.id,
         page: a.page,
       });
+    }
+  }
+}
+
+// ============ WS2 — image assets + object validation ============
+
+export interface ImageMeta {
+  mime: 'image/png' | 'image/jpeg';
+  width: number;
+  height: number;
+}
+
+/**
+ * Validate an uploaded image and read its dimensions from the file header only (no server-side
+ * rastering). Supports PNG (IHDR) and JPEG (SOFn). Throws VALIDATION on anything else.
+ */
+export function loadImageMeta(bytes: Buffer): ImageMeta {
+  // PNG signature: 89 50 4E 47 0D 0A 1A 0A; IHDR width/height are big-endian at offsets 16/20.
+  if (
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    if (width > 0 && height > 0) return { mime: 'image/png', width, height };
+    throw new ApiError('VALIDATION', 'Invalid PNG dimensions.');
+  }
+
+  // JPEG: starts FF D8 FF; scan segments for a Start-Of-Frame marker.
+  if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    let i = 2;
+    while (i + 9 < bytes.length) {
+      if (bytes[i] !== 0xff) {
+        i += 1;
+        continue;
+      }
+      const marker = bytes[i + 1];
+      // SOF0..SOF15 (frame headers) except DHT(C4), JPG(C8), DAC(CC).
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        const height = bytes.readUInt16BE(i + 5);
+        const width = bytes.readUInt16BE(i + 7);
+        if (width > 0 && height > 0) return { mime: 'image/jpeg', width, height };
+        throw new ApiError('VALIDATION', 'Invalid JPEG dimensions.');
+      }
+      // Standalone markers (no length): SOI/EOI/RSTn.
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) {
+        i += 2;
+        continue;
+      }
+      i += 2 + bytes.readUInt16BE(i + 2); // skip this segment
+    }
+    throw new ApiError('VALIDATION', 'Could not read JPEG dimensions.');
+  }
+
+  throw new ApiError('VALIDATION', 'Only PNG or JPEG images are supported.');
+}
+
+export function checkAssetByteSize(sizeBytes: number): void {
+  if (sizeBytes > MAX_ASSET_BYTES) {
+    throw new ApiError('LIMIT_EXCEEDED', 'This image exceeds the maximum asset size.', {
+      limit: MAX_ASSET_BYTES,
+      current: sizeBytes,
+    });
+  }
+}
+
+export function checkAssetCount(currentCount: number): void {
+  if (currentCount >= MAX_ASSETS_PER_PROJECT) {
+    throw new ApiError('LIMIT_EXCEEDED', 'You have reached the maximum number of images for this project.', {
+      limit: MAX_ASSETS_PER_PROJECT,
+    });
+  }
+}
+
+/**
+ * §4.6 binding rule for page objects: every object.page must index into pages[], and every image
+ * object's asset (and processed derivative) must reference an asset linked to this project.
+ */
+export function checkObjectsValid(objects: DocObject[], pageCount: number, assetIds: Set<string>): void {
+  for (const o of objects) {
+    if (o.page < 0 || o.page >= pageCount) {
+      throw new ApiError('VALIDATION', 'Object references an out-of-range page.', { objectId: o.id, page: o.page });
+    }
+    if (o.type === 'image') {
+      if (!assetIds.has(o.asset.assetId)) {
+        throw new ApiError('VALIDATION', 'Object references an unknown asset.', {
+          objectId: o.id,
+          assetId: o.asset.assetId,
+        });
+      }
+      if (o.processedAssetId && !assetIds.has(o.processedAssetId)) {
+        throw new ApiError('VALIDATION', 'Object references an unknown processed asset.', { objectId: o.id });
+      }
     }
   }
 }

@@ -21,9 +21,12 @@ import { RATE_LIMIT_POLICIES } from '../../plugins/rateLimit';
 import { resolveEntitlements } from '../entitlements/service';
 import {
   addDocument,
+  autosaveProject,
   copyProject,
+  createAsset,
   createProject,
   deleteProject,
+  getAssetContent,
   getDocumentContent,
   getLatestAutosave,
   getProject,
@@ -31,7 +34,6 @@ import {
   listRevisions,
   restoreRevision,
   saveProject,
-  autosaveProject,
 } from './service';
 
 const ParamsWithId = z.object({ id: z.string().uuid() });
@@ -196,6 +198,45 @@ export async function projectsRoutes(app: FastifyInstance): Promise<void> {
         .header('Cache-Control', 'private, max-age=3600')
         .header('ETag', sha256)
         .header('Content-Disposition', `inline; filename="${encodeURIComponent(filename)}"`)
+        .status(200)
+        .send(content);
+    },
+  );
+
+  // WS2 — inserted-image asset upload (multipart `asset` field). Server-capped size/count/type.
+  app.post(
+    '/api/projects/:id/assets',
+    { config: { rateLimit: RATE_LIMIT_POLICIES.upload }, preHandler: [requireAuth] },
+    async (request, reply) => {
+      const { id } = ParamsWithId.parse(request.params);
+      const filePart = await request.file();
+      if (!filePart) {
+        throw new ApiError('VALIDATION', 'An "asset" file part is required.');
+      }
+      const bytes = await filePart.toBuffer();
+      const asset = await createAsset(app.db, request.user!.id, id, { bytes });
+      reply.status(201).send({ asset });
+    },
+  );
+
+  server.get(
+    '/api/projects/:id/assets/:assetId/content',
+    {
+      schema: { params: z.object({ id: z.string().uuid(), assetId: z.string().uuid() }) },
+      config: { rateLimit: RATE_LIMIT_POLICIES.download },
+      preHandler: [requireAuth],
+    },
+    async (request, reply) => {
+      const { mime, sha256, content } = await getAssetContent(
+        app.db,
+        request.user!.id,
+        request.params.id,
+        request.params.assetId,
+      );
+      reply
+        .header('Content-Type', mime)
+        .header('Cache-Control', 'private, max-age=3600')
+        .header('ETag', sha256)
         .status(200)
         .send(content);
     },

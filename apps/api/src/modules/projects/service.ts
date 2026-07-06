@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 import { and, count, desc, eq, notInArray } from 'drizzle-orm';
 import type {
   Annotation,
+  AssetRefDTO,
+  DocObject,
   DocumentRefDTO,
   PageRef,
   PlanLimits,
@@ -15,17 +17,21 @@ import type {
 } from '@pdfsuite/shared';
 import { REVISION_RETENTION } from '@pdfsuite/shared';
 import type { Db } from '../../db/client';
-import { documents, projectDocuments, projectRevisions, projects } from '../../db/schema';
+import { documents, projectAssets, projectDocuments, projectRevisions, projects } from '../../db/schema';
 import { ApiError } from '../../plugins/errors';
 import {
   checkAllowedTools,
   checkAnnotationCount,
   checkAnnotationPageBinding,
+  checkAssetByteSize,
+  checkAssetCount,
+  checkObjectsValid,
   checkPageRefsValid,
   checkPdfByteSize,
   checkProjectCount,
   checkSavePayloadBytes,
   checkTotalPages,
+  loadImageMeta,
   loadPdfMeta,
 } from './limits';
 
@@ -137,6 +143,7 @@ function validatePayloadAgainstLimits(
   payload: ProjectPayload,
   limits: PlanLimits,
   documentPageCounts: Map<string, number>,
+  assetIds: Set<string> = new Set(),
 ): void {
   checkTotalPages(payload.pages.length, limits);
   checkAnnotationCount(payload.annotations, limits);
@@ -144,6 +151,23 @@ function validatePayloadAgainstLimits(
   checkSavePayloadBytes(payload, limits);
   checkAnnotationPageBinding(payload.annotations, payload.pages.length);
   checkPageRefsValid(payload.pages, documentPageCounts);
+  checkObjectsValid(payload.objects, payload.pages.length, assetIds);
+}
+
+function toAssetRefDTO(row: typeof projectAssets.$inferSelect): AssetRefDTO {
+  return {
+    id: row.id,
+    mime: row.mime as 'image/png' | 'image/jpeg',
+    sizeBytes: row.sizeBytes,
+    sha256: row.sha256,
+    width: row.width,
+    height: row.height,
+  };
+}
+
+async function projectAssetIds(db: Db, projectId: string): Promise<Set<string>> {
+  const rows = await db.select({ id: projectAssets.id }).from(projectAssets).where(eq(projectAssets.projectId, projectId));
+  return new Set(rows.map((r) => r.id));
 }
 
 // ---- list ----
@@ -284,7 +308,8 @@ export async function saveProject(
     }
 
     const { dtos, pageCounts } = await fetchProjectDocuments(tx, projectId);
-    validatePayloadAgainstLimits(input.payload, limits, pageCounts);
+    const assetIds = await projectAssetIds(tx, projectId);
+    validatePayloadAgainstLimits(input.payload, limits, pageCounts, assetIds);
 
     const now = new Date();
     const [updated] = await tx
@@ -437,6 +462,67 @@ export async function getDocumentContent(
   return { filename: doc.filename, sha256: doc.sha256, content: doc.content };
 }
 
+// ---- assets (WS2 — inserted images) ----
+
+export async function createAsset(
+  db: Db,
+  ownerId: string,
+  projectId: string,
+  input: { bytes: Buffer },
+): Promise<AssetRefDTO> {
+  checkAssetByteSize(input.bytes.length);
+  const meta = loadImageMeta(input.bytes); // validates PNG/JPEG + reads dims (throws VALIDATION)
+
+  return db.transaction(async (tx) => {
+    await requireOwnedProject(tx, ownerId, projectId);
+
+    const sha256 = sha256Hex(input.bytes);
+    const existing = await tx
+      .select()
+      .from(projectAssets)
+      .where(and(eq(projectAssets.projectId, projectId), eq(projectAssets.sha256, sha256)))
+      .limit(1);
+    if (existing[0]) return toAssetRefDTO(existing[0]); // dedupe identical uploads within a project
+
+    const [{ value: assetCount }] = await tx
+      .select({ value: count() })
+      .from(projectAssets)
+      .where(eq(projectAssets.projectId, projectId));
+    checkAssetCount(assetCount);
+
+    const [row] = await tx
+      .insert(projectAssets)
+      .values({
+        projectId,
+        mime: meta.mime,
+        sizeBytes: input.bytes.length,
+        sha256,
+        width: meta.width,
+        height: meta.height,
+        content: input.bytes,
+      })
+      .returning();
+    return toAssetRefDTO(row);
+  });
+}
+
+export async function getAssetContent(
+  db: Db,
+  ownerId: string,
+  projectId: string,
+  assetId: string,
+): Promise<{ mime: 'image/png' | 'image/jpeg'; sha256: string; content: Buffer }> {
+  await requireOwnedProject(db, ownerId, projectId);
+  const rows = await db
+    .select()
+    .from(projectAssets)
+    .where(and(eq(projectAssets.id, assetId), eq(projectAssets.projectId, projectId)))
+    .limit(1);
+  if (rows.length === 0) throw new ApiError('NOT_FOUND', 'Asset not found in this project.');
+  const a = rows[0];
+  return { mime: a.mime as 'image/png' | 'image/jpeg', sha256: a.sha256, content: a.content };
+}
+
 // ---- autosave ----
 
 export async function autosaveProject(
@@ -449,7 +535,8 @@ export async function autosaveProject(
   return db.transaction(async (tx) => {
     await requireOwnedProject(tx, ownerId, projectId);
     const { pageCounts } = await fetchProjectDocuments(tx, projectId);
-    validatePayloadAgainstLimits(payload, limits, pageCounts);
+    const assetIds = await projectAssetIds(tx, projectId);
+    validatePayloadAgainstLimits(payload, limits, pageCounts, assetIds);
 
     await tx.insert(projectRevisions).values({ projectId, kind: 'autosave', payload });
     await pruneRevisions(tx, projectId, 'autosave', REVISION_RETENTION.maxAutosave);

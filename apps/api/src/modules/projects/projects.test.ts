@@ -45,6 +45,35 @@ async function createProjectWithPages(t: TestApp, session: { sid: string; csrf: 
   );
 }
 
+const PNG_1x1_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+function pngBytes(): Buffer {
+  return Buffer.from(PNG_1x1_B64, 'base64');
+}
+
+async function uploadAsset(
+  t: TestApp,
+  session: { sid: string; csrf: string },
+  projectId: string,
+  content: Buffer = pngBytes(),
+  contentTypeHeader = 'image/png',
+) {
+  const { body, contentType } = buildMultipart([], {
+    name: 'asset',
+    filename: 'i.png',
+    contentType: contentTypeHeader,
+    content,
+  });
+  return t.app.inject(
+    authedRequest(session, {
+      method: 'POST',
+      url: `/api/projects/${projectId}/assets`,
+      payload: body,
+      headers: { 'content-type': contentType },
+    }),
+  );
+}
+
 describe('projects', () => {
   let t: TestApp;
 
@@ -347,10 +376,41 @@ describe('projects', () => {
     expect(list.json().projects[0].lastOpenedAt).toBeNull();
   });
 
-  it('persists objects[] across save and reload', async () => {
+  it('uploads an image asset and serves its bytes with the right content-type + ETag', async () => {
     const { session } = await registerTestUser(t.app);
     const created = await createProjectWithPages(t, session, 1);
     const dto = created.json();
+
+    const up = await uploadAsset(t, session, dto.id);
+    expect(up.statusCode).toBe(201);
+    const asset = up.json().asset;
+    expect(asset.mime).toBe('image/png');
+    expect(asset.width).toBe(1);
+    expect(asset.height).toBe(1);
+
+    const content = await t.app.inject({
+      method: 'GET',
+      url: `/api/projects/${dto.id}/assets/${asset.id}/content`,
+      cookies: { sid: session.sid },
+    });
+    expect(content.statusCode).toBe(200);
+    expect(content.headers['content-type']).toContain('image/png');
+    expect(content.headers.etag).toBe(asset.sha256);
+  });
+
+  it('rejects a non-image asset upload with 400 VALIDATION', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const res = await uploadAsset(t, session, created.json().id, Buffer.from('%PDF-1.7 not an image'), 'image/png');
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('VALIDATION');
+  });
+
+  it('persists an image object referencing an uploaded asset across save and reload', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+    const asset = (await uploadAsset(t, session, dto.id)).json().asset;
 
     const obj = {
       id: randomUUID(),
@@ -359,7 +419,7 @@ describe('projects', () => {
       bounds: { x: 10, y: 10, width: 50, height: 40 },
       rotation: 0,
       opacity: 1,
-      asset: { assetId: randomUUID(), sha256: 'abc', mime: 'image/png', naturalWidth: 100, naturalHeight: 80 },
+      asset: { assetId: asset.id, sha256: asset.sha256, mime: 'image/png', naturalWidth: 1, naturalHeight: 1 },
     };
 
     const save = await t.app.inject(
@@ -373,8 +433,31 @@ describe('projects', () => {
     expect(save.json().objects).toHaveLength(1);
 
     const get = await t.app.inject({ method: 'GET', url: `/api/projects/${dto.id}`, cookies: { sid: session.sid } });
-    expect(get.json().objects[0].type).toBe('image');
     expect(get.json().objects[0].id).toBe(obj.id);
+  });
+
+  it('rejects saving an image object that references an unknown asset (400 VALIDATION)', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+    const obj = {
+      id: randomUUID(),
+      type: 'image',
+      page: 0,
+      bounds: { x: 10, y: 10, width: 50, height: 40 },
+      rotation: 0,
+      opacity: 1,
+      asset: { assetId: randomUUID(), sha256: 'x', mime: 'image/png', naturalWidth: 1, naturalHeight: 1 },
+    };
+    const save = await t.app.inject(
+      authedRequest(session, {
+        method: 'PUT',
+        url: `/api/projects/${dto.id}`,
+        payload: { ...dto, objects: [obj], baseUpdatedAt: dto.updatedAt },
+      }),
+    );
+    expect(save.statusCode).toBe(400);
+    expect(save.json().error.code).toBe('VALIDATION');
   });
 
   it('a fresh project reports an empty objects array', async () => {

@@ -161,6 +161,31 @@ export const projectDocuments = pgTable(
   ],
 );
 
+// ============ project_assets ============ (WS2 — inserted-image bytes, referenced by image objects)
+export const projectAssets = pgTable(
+  'project_assets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    mime: text('mime').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    sha256: text('sha256').notNull(),
+    width: integer('width').notNull(),
+    height: integer('height').notNull(),
+    content: bytea('content').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('project_assets_project_idx').on(t.projectId),
+    uniqueIndex('project_assets_project_sha256_uq').on(t.projectId, t.sha256),
+    check('project_assets_mime_check', sql`${t.mime} IN ('image/png','image/jpeg')`),
+    check('project_assets_size_bytes_check', sql`${t.sizeBytes} > 0`),
+    check('project_assets_dims_check', sql`${t.width} > 0 AND ${t.height} > 0`),
+  ],
+);
+
 // ============ project_revisions ============ (Save history + autosave/recovery)
 export const projectRevisions = pgTable(
   'project_revisions',
