@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDocument, PDFDict, PDFName, PDFArray } from 'pdf-lib';
-import type { Annotation, PageRef } from '@pdfsuite/shared';
+import type { Annotation, DocObject, PageRef } from '@pdfsuite/shared';
 import type { DocumentRegistry, DocumentSource } from './docSource';
 import { exportPdf } from './exportPdf';
+
+// Minimal valid 1x1 PNG (red pixel) for inserted-image object tests.
+const PNG_1x1 = Uint8Array.from(
+  atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),
+  (c) => c.charCodeAt(0),
+);
 
 const DOC_A = '11111111-1111-4111-8111-111111111111';
 const DOC_B = '22222222-2222-4222-8222-222222222222';
@@ -317,5 +323,56 @@ describe('exportPdf — end-to-end', () => {
     await expect(
       exportPdf({ registry, pages, annotations: [], docMetadata: {}, signal: controller.signal }),
     ).rejects.toThrow();
+  });
+});
+
+describe('exportPdf — image objects (WS2)', () => {
+  it('draws an inserted image object onto its page as an XObject', async () => {
+    const bytesA = await makeSourceBytes([[200, 200]]);
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const assetId = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000001';
+    const objects: DocObject[] = [
+      {
+        id: makeId(),
+        type: 'image',
+        page: 0,
+        bounds: { x: 20, y: 30, width: 50, height: 50 },
+        rotation: 0,
+        opacity: 1,
+        asset: { assetId, sha256: 's', mime: 'image/png', naturalWidth: 1, naturalHeight: 1 },
+      },
+    ];
+    const assets = {
+      get: (id: string) => (id === assetId ? { bytes: PNG_1x1, mime: 'image/png' as const } : undefined),
+    };
+
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, assets, docMetadata: {} });
+    const doc = await blobToPdfDoc(blob);
+    const res = doc.getPage(0).node.Resources();
+    const xobjs = res?.lookup(PDFName.of('XObject'), PDFDict);
+    expect(xobjs).toBeDefined();
+    expect(xobjs!.keys().length).toBeGreaterThan(0);
+  });
+
+  it('throws UNKNOWN_ASSET when an image object has no resolvable bytes', async () => {
+    const bytesA = await makeSourceBytes([[100, 100]]);
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [
+      {
+        id: makeId(),
+        type: 'image',
+        page: 0,
+        bounds: { x: 0, y: 0, width: 10, height: 10 },
+        rotation: 0,
+        opacity: 1,
+        asset: { assetId: 'missing', sha256: 's', mime: 'image/png', naturalWidth: 1, naturalHeight: 1 },
+      },
+    ];
+    const assets = { get: () => undefined };
+    await expect(exportPdf({ registry, pages, annotations: [], objects, assets, docMetadata: {} })).rejects.toMatchObject({
+      code: 'UNKNOWN_ASSET',
+    });
   });
 });

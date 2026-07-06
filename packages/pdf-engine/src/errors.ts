@@ -6,6 +6,7 @@ export type ExportErrorCode =
   | 'SOURCE_PARSE_FAILED' // pdf-lib could not parse source bytes
   | 'BAD_SELECTION'
   | 'UNKNOWN_DOCUMENT' // PageRef.documentId not in registry
+  | 'UNKNOWN_ASSET' // WS2: image object references an asset with no bytes resolvable
   | 'CANCELLED' // AbortSignal fired
   | 'EMPTY_TEXT'; // DOCX: zero extractable text across the whole selection
 

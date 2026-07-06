@@ -26,7 +26,7 @@ import {
   type PDFImage,
   type PDFRef,
 } from 'pdf-lib';
-import type { Annotation, PageRef, Pt } from '@pdfsuite/shared';
+import type { Annotation, DocObject, ImageObject, PageRef, Pt } from '@pdfsuite/shared';
 import type { DocumentRegistry } from './docSource';
 import { ExportError } from './errors';
 import { planSelection } from './planSelection';
@@ -45,10 +45,17 @@ export interface ExportProgress {
   total: number;
 }
 
+/** Resolves inserted-image asset bytes by id (client-cached). WS2. */
+export interface AssetSource {
+  get(assetId: string): { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' } | undefined;
+}
+
 export interface ExportPdfInput {
   registry: DocumentRegistry;
   pages: PageRef[]; // full project order (foundation §4.5)
   annotations: Annotation[]; // foundation §5.2; page = index into pages[] (§4.6)
+  objects?: DocObject[]; // WS2 — page objects (images); page = index into pages[]
+  assets?: AssetSource; // WS2 — resolves image-object bytes; required iff objects reference assets
   docMetadata: DocMetadata;
   selection?: number[];
   onProgress?: (p: ExportProgress) => void;
@@ -58,11 +65,39 @@ export interface ExportPdfInput {
 interface DrawCtx {
   doc: PDFDocument;
   pngCache: Map<string, PDFImage>;
+  imageCache: Map<string, PDFImage>; // WS2 — inserted-image objects keyed by asset id
   extGStateCache: WeakMap<PDFPage, Map<string, PDFName>>;
 }
 
 function makeDrawCtx(doc: PDFDocument): DrawCtx {
-  return { doc, pngCache: new Map(), extGStateCache: new WeakMap() };
+  return { doc, pngCache: new Map(), imageCache: new Map(), extGStateCache: new WeakMap() };
+}
+
+/** Draw an inserted image object (below annotations), rotated clockwise about its center. */
+async function drawImageObject(page: PDFPage, o: ImageObject, assets: AssetSource, ctx: DrawCtx): Promise<void> {
+  const key = o.processedAssetId ?? o.asset.assetId;
+  let img = ctx.imageCache.get(key);
+  if (!img) {
+    const resolved = assets.get(key);
+    if (!resolved) throw new ExportError('UNKNOWN_ASSET', `No bytes for asset ${key}`);
+    img = resolved.mime === 'image/png' ? await ctx.doc.embedPng(resolved.bytes) : await ctx.doc.embedJpg(resolved.bytes);
+    ctx.imageCache.set(key, img);
+  }
+  const b = o.bounds;
+  if (!o.rotation) {
+    page.drawImage(img, { x: b.x, y: b.y, width: b.width, height: b.height, opacity: o.opacity });
+    return;
+  }
+  // pdf-lib rotates about the draw origin (x,y); shift the origin so rotation is about the object
+  // center. Our rotation is clockwise degrees; pdf-lib positive degrees are counter-clockwise.
+  const rad = (-o.rotation * Math.PI) / 180;
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  const rx = -b.width / 2;
+  const ry = -b.height / 2;
+  const ox = cx + (rx * Math.cos(rad) - ry * Math.sin(rad));
+  const oy = cy + (rx * Math.sin(rad) + ry * Math.cos(rad));
+  page.drawImage(img, { x: ox, y: oy, width: b.width, height: b.height, rotate: degrees(-o.rotation), opacity: o.opacity });
 }
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -291,8 +326,8 @@ function writeDocMetadata(doc: PDFDocument, m: DocMetadata): void {
 }
 
 export async function exportPdf(input: ExportPdfInput): Promise<Blob> {
-  const { registry, pages, annotations, docMetadata, selection, onProgress, signal } = input;
-  const plan = planSelection(pages, annotations, selection);
+  const { registry, pages, annotations, objects = [], assets, docMetadata, selection, onProgress, signal } = input;
+  const plan = planSelection(pages, annotations, selection, objects);
   const yieldState = createYieldState();
 
   // -- phase load-sources --------------------------------------------------
@@ -359,6 +394,13 @@ export async function exportPdf(input: ExportPdfInput): Promise<Blob> {
   let n = 0;
   for (let outIdx = 0; outIdx < outPages.length; outIdx++) {
     const page = outPages[outIdx];
+    // WS2: inserted image objects paint BELOW annotations (fixed draw order; WS3 redaction bakes last).
+    if (assets) {
+      for (const o of plan.objectsByOutputIndex.get(outIdx) ?? []) {
+        if (o.type === 'image') await drawImageObject(page, o as ImageObject, assets, ctx);
+        await maybeYield(yieldState, signal);
+      }
+    }
     const list = plan.annotationsByOutputIndex.get(outIdx) ?? [];
     for (const a of list) {
       await drawAnnotation(out, page, a, ctx);

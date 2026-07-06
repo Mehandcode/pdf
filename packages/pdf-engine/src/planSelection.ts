@@ -2,7 +2,7 @@
 // (02-export-compare.md §0.2). Additive file (implementer's choice, "module-private" per the
 // spec) — kept separate so exportDocx.ts doesn't need to import the pdf-lib-heavy exportPdf.ts
 // just for this string/array utility.
-import type { Annotation, PageRef } from '@pdfsuite/shared';
+import type { Annotation, DocObject, PageRef } from '@pdfsuite/shared';
 import { ExportError } from './errors';
 
 export interface OrderedRef {
@@ -13,6 +13,7 @@ export interface OrderedRef {
 export interface SelectionPlan {
   orderedRefs: OrderedRef[]; // output order
   annotationsByOutputIndex: Map<number, Annotation[]>;
+  objectsByOutputIndex: Map<number, DocObject[]>; // WS2 — same page→output remap for objects
 }
 
 /**
@@ -27,6 +28,7 @@ export function planSelection(
   pages: readonly PageRef[],
   annotations: readonly Annotation[],
   selection?: readonly number[],
+  objects: readonly DocObject[] = [],
 ): SelectionPlan {
   let indices: readonly number[];
   if (selection === undefined) {
@@ -59,5 +61,14 @@ export function planSelection(
     else annotationsByOutputIndex.set(outIdx, [a]);
   }
 
-  return { orderedRefs, annotationsByOutputIndex };
+  const objectsByOutputIndex = new Map<number, DocObject[]>();
+  for (const o of objects) {
+    const outIdx = outputIndexByProjectIndex.get(o.page);
+    if (outIdx === undefined) continue;
+    const list = objectsByOutputIndex.get(outIdx);
+    if (list) list.push(o);
+    else objectsByOutputIndex.set(outIdx, [o]);
+  }
+
+  return { orderedRefs, annotationsByOutputIndex, objectsByOutputIndex };
 }
