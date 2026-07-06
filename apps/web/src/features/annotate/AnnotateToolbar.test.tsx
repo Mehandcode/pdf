@@ -37,4 +37,10 @@ describe('AnnotateToolbar Highlight tool', () => {
     expect(screen.queryByText('Width')).toBeTruthy();
     expect(screen.queryByText('Filled')).toBeTruthy();
   });
+
+  it('renders Undo/Redo as prominent (btn-major) buttons (WS1 S5)', () => {
+    renderToolbar();
+    expect(screen.getByTestId('undo').className).toContain('btn-major');
+    expect(screen.getByTestId('redo').className).toContain('btn-major');
+  });
 });

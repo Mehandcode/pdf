@@ -1061,3 +1061,84 @@ a {
 .filter-chip-active .filter-chip-count {
   color: var(--color-primary);
 }
+
+/* ============ WS1 P5 — global sizing + hover polish + attention ============ */
+/* +15-20% on key controls for readability and larger click targets. Later rules override the
+   base definitions above (same specificity, source order). */
+.btn {
+  font-size: 1.05rem;
+  padding: 0.6rem 1.15rem;
+}
+.btn-small {
+  font-size: 0.92rem;
+  padding: 0.35rem 0.8rem;
+}
+.tool-btn {
+  min-width: 2.4rem;
+  height: 2.4rem;
+  font-size: 1.1rem;
+}
+.input {
+  font-size: 1.05rem;
+}
+.input-page-jump {
+  width: 3.6rem;
+}
+.swatch {
+  width: 1.35rem;
+  height: 1.35rem;
+}
+
+/* Subtle animated hover-raise on interactive controls (paint-only; no layout shift). */
+.btn,
+.tool-btn {
+  transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease, border-color 120ms ease;
+}
+.btn:hover:not(:disabled),
+.tool-btn:hover:not(:disabled) {
+  transform: scale(1.04);
+}
+
+/* Prominent Undo/Redo and primary CTAs. */
+.btn-major {
+  min-height: 2.4rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+  padding: 0.5rem 1.1rem;
+}
+
+/* Rail-view attention (WS1 S8): large, high-contrast, ONE gentle pulse then static
+   (professional restraint — the single iteration is enforced in the keyframe itself). */
+.btn-attention {
+  padding: 0.55rem 1rem;
+  font-size: 1rem;
+  font-weight: 600;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #fff;
+  animation: attention-pulse 900ms ease-out 1;
+}
+.btn-attention:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+@keyframes attention-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-primary) 55%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 9px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn:hover:not(:disabled),
+  .tool-btn:hover:not(:disabled) {
+    transform: none;
+  }
+  .btn-attention {
+    animation: none;
+  }
+}

@@ -199,22 +199,22 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
       <span className="navbar-group" role="group" aria-label={`Page ${currentPage + 1} history`}>
         <button
           type="button"
-          className="btn btn-small"
+          className="btn btn-major"
           onClick={() => undo(currentPage)}
           disabled={!canUndo(currentPage)}
           aria-label="Undo on this page"
-          title="Undo (Ctrl+Z)"
+          title="Undo the last change on this page (Ctrl+Z)."
           data-testid="undo"
         >
           ↶ Undo
         </button>
         <button
           type="button"
-          className="btn btn-small"
+          className="btn btn-major"
           onClick={() => redo(currentPage)}
           disabled={!canRedo(currentPage)}
           aria-label="Redo on this page"
-          title="Redo (Ctrl+Shift+Z)"
+          title="Redo the change you undid (Ctrl+Shift+Z)."
           data-testid="redo"
         >
           ↷ Redo
@@ -225,6 +225,7 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
           onClick={clearPage}
           disabled={pageAnnotations.length === 0}
           aria-label="Clear all annotations on this page"
+          title="Remove every annotation on this page."
           data-testid="clear-page"
         >
           Clear page

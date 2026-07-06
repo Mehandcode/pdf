@@ -302,10 +302,27 @@ export function ThumbnailGrid({ engine, maxPages = null }: ThumbnailGridProps): 
         <h2>Organize pages</h2>
         <span className="muted">{pages.length} pages</span>
         <span className="navbar-spacer" />
-        <button type="button" className="btn btn-small" onClick={() => setVariant(variant === 'grid' ? 'rail' : 'grid')}>
+        {/* In the narrow rail, Grid view + Close become large, high-contrast attention buttons
+            with a single gentle pulse. Keying on `variant` remounts them when the rail opens so
+            the once-per-mount pulse fires exactly then (WS1 S8). */}
+        <button
+          key={`variant-${variant}`}
+          type="button"
+          className={variant === 'rail' ? 'btn btn-attention' : 'btn btn-small'}
+          onClick={() => setVariant(variant === 'grid' ? 'rail' : 'grid')}
+          title={variant === 'grid' ? 'Shrink to the side rail.' : 'Expand to the full-page grid.'}
+          data-testid="organizer-variant-toggle"
+        >
           {variant === 'grid' ? 'Rail view' : 'Grid view'}
         </button>
-        <button type="button" className="btn btn-small" onClick={() => setOpen(false)} data-testid="organizer-close">
+        <button
+          key={`close-${variant}`}
+          type="button"
+          className={variant === 'rail' ? 'btn btn-attention' : 'btn btn-small'}
+          onClick={() => setOpen(false)}
+          title="Close the page organizer."
+          data-testid="organizer-close"
+        >
           Close
         </button>
       </div>
