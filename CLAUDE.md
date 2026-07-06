@@ -10,6 +10,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `docs/architecture/00-foundation.md` is **CANONICAL** — data model (full Postgres DDL), API surface, security model, entitlements, and the staged build plan. `01-frontend-pdf-engine.md` (viewer/annotate/organizer) and `02-export-compare.md` (export + diff) conform to it. **Read the relevant section before changing contracts, the data model, or the security/entitlement logic** — deviations from the foundation are supposed to be explicit amendments, not silent drift. Section references like "§5.2" or "§7.2" throughout the code point back into these docs.
 
+An in-progress expansion (image documents/insertion, compression/blur/**true redaction**, OCR/editable text) is specced in `docs/superpowers/specs/2026-07-06-*` — start with `…-00-overview-and-reconciliation.md`. Those are amendments to the foundation, not replacements. WS1 (Recent Files + UX polish) and the WS2 object-model backend are implemented; the image/OCR front-ends are pending.
+
 ## Commands
 
 ```bash
@@ -53,6 +55,8 @@ pnpm --filter @pdfsuite/web run dev                                             
 
 `shared` is the contract package: every request/response body, the `Annotation`/`PageRef` shapes, `PLAN_LIMITS`, and error envelope live here as Zod schemas. Both the API (validation/enforcement) and the web/pdf-engine (types + advisory UI) import them. **Do not hand-duplicate DTOs or rename these identifiers** — everything downstream imports the exact names.
 
+**Two parallel content models, don't conflate them.** `AnnotationSchema` (pinned) is for pen/rect/highlight/text-markup marks. `DocObjectSchema` (`objects.ts`, WS2) is a separate additive discriminated union on `ProjectPayload.objects` for non-annotation page objects — currently `image`, with `blur`/`redaction` (WS3) and `text` (WS4) slotting in as new variants. Object geometry follows the same rules as annotations (PDF points, lower-left, `object.page` indexes `pages[]` and is remapped by `pageSequence`). Inserted-image bytes live in the `project_assets` table (never inline in the payload — that would breach `maxSavePayloadBytes`); image objects carry an `{assetId, sha256, …}` ref, and the client fetches bytes via `projectsApi.assetContentUrl`/`getAssetContent`. The pure object engine helpers are `objectGeometry`/`objectHitTest`/`wrapImageAsPdf` in `pdf-engine`.
+
 ### Core principle: client-first, server-untrusting
 
 - **All PDF work runs in the browser** (pdf.js render, pdf-lib export, jsdiff compare). The server never renders or transforms PDFs — it only persists project state on Save/autosave, and validates uploads (page count/size via a direct `pdf-lib` load in `apps/api/src/modules/projects/limits.ts`).
@@ -87,4 +91,5 @@ Framework-agnostic and mostly pure so it is Node-unit-testable (160 tests). The 
 - TypeScript `strict`; no `any` to paper over type errors. Schemas using `.default()` have a narrower Output than Input — the generic API-client response param is typed `z.ZodType<T, z.ZodTypeDef, any>` to infer from the right side.
 - Zod schema exports end in `Schema`; the inferred type drops the suffix (`AnnotationSchema` → `type Annotation`).
 - Rect annotations use the canonical `fill?: boolean` flag (supersedes the older thickness-based hollow encoding).
+- The **Highlight tool is a web-only preset**, not a `ToolId`: it commits as a canonical `rect { fill:true, thickness:0 }` via the single exit point `features/annotate/commit.ts`. `'highlight'` never reaches the payload. The sidebar re-derives it for display via `displayKind` in `sidebarFilters.ts`.
 - `PLAN_REQUIRED` maps to HTTP **402**; oversize PDF upload → 403 `LIMIT_EXCEEDED`; oversize save payload → 413 `PAYLOAD_TOO_LARGE`.
