@@ -3,11 +3,34 @@
 //
 // All ops are pure: (state) -> state. Every op is expressed as a provenance list ("slots") and
 // funneled through one remapper (`remap`) — a single code path is the single test focus.
-import type { Annotation, PageRef } from '@pdfsuite/shared';
+import type { Annotation, DocObject, PageRef } from '@pdfsuite/shared';
 
 export interface SequenceState {
   pages: PageRef[];
   annotations: Annotation[];
+  /** WS2 — non-annotation page objects. Optional so existing callers (annotations-only) are
+   *  unaffected; when present, `object.page` is remapped/dropped in lockstep with annotations. */
+  objects?: DocObject[];
+}
+
+/**
+ * Remap the `page` index of a paged item list through a moved/duplicated slot mapping. Deleted
+ * pages drop their items (§4.6); duplicated pages copy items with fresh ids. Shared by annotations
+ * and objects so both stay bound to the same page indices.
+ */
+function remapPaged<T extends { id: string; page: number }>(
+  items: readonly T[],
+  indexMap: Map<number, number>,
+  dupTargets: Map<number, number[]>,
+): T[] {
+  const out: T[] = [];
+  for (const it of items) {
+    const ni = indexMap.get(it.page);
+    if (ni !== undefined) out.push(ni === it.page ? it : { ...it, page: ni });
+    const dups = dupTargets.get(it.page);
+    if (dups) for (const d of dups) out.push({ ...it, id: crypto.randomUUID(), page: d });
+  }
+  return out;
 }
 
 type Slot = { kind: 'moved'; from: number } | { kind: 'duplicated'; from: number } | { kind: 'new' };
@@ -28,23 +51,11 @@ function remap(state: SequenceState, slots: Slot[], makePageRef: (slot: Slot, ne
     }
   });
 
-  const newAnnotations: Annotation[] = [];
-  for (const a of state.annotations) {
-    const ni = indexMap.get(a.page);
-    if (ni !== undefined) {
-      newAnnotations.push(ni === a.page ? a : { ...a, page: ni });
-    }
-    // else: page deleted -> annotation dropped (§4.6)
-
-    const dups = dupTargets.get(a.page);
-    if (dups) {
-      for (const d of dups) {
-        newAnnotations.push({ ...a, id: crypto.randomUUID(), page: d });
-      }
-    }
-  }
-
-  return { pages: newPages, annotations: newAnnotations };
+  return {
+    pages: newPages,
+    annotations: remapPaged(state.annotations, indexMap, dupTargets),
+    objects: remapPaged(state.objects ?? [], indexMap, dupTargets),
+  };
 }
 
 function movedRef(state: SequenceState, slot: Slot): PageRef {

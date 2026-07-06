@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Annotation, PageRef } from '@pdfsuite/shared';
+import type { Annotation, DocObject, PageRef } from '@pdfsuite/shared';
 import {
   deletePages,
   duplicatePages,
@@ -180,5 +180,56 @@ describe('insertMerged', () => {
     expect(result.pages[0].rotation).toBe(0);
     expect(result.pages[0].sourcePageIndex).toBe(7);
     expect(result.pages[0].documentId).toBe('doc-2');
+  });
+});
+
+let objCounter = 0;
+function imageObject(page: number): DocObject {
+  objCounter += 1;
+  return {
+    id: `obj-${objCounter}`,
+    type: 'image',
+    page,
+    bounds: { x: 0, y: 0, width: 10, height: 10 },
+    rotation: 0,
+    opacity: 1,
+    asset: {
+      assetId: '22222222-2222-4222-8222-222222222222',
+      sha256: 'x',
+      mime: 'image/png',
+      naturalWidth: 10,
+      naturalHeight: 10,
+    },
+  };
+}
+
+describe('pageSequence object.page remap (WS2)', () => {
+  const state = (): SequenceState => ({
+    pages: [pageRef(0), pageRef(1), pageRef(2)],
+    annotations: [],
+    objects: [imageObject(0), imageObject(2)],
+  });
+
+  it('remaps object.page when pages move', () => {
+    const next = movePage(state(), 0, 3); // page 0 -> end; old 2 -> index 1, old 0 -> index 2
+    expect(next.objects).toHaveLength(2);
+    expect(next.objects!.map((o) => o.page).sort()).toEqual([1, 2]);
+  });
+
+  it('drops objects on a deleted page', () => {
+    const next = deletePages(state(), [2]);
+    expect(next.objects).toHaveLength(1);
+    expect(next.objects![0].page).toBe(0);
+  });
+
+  it('duplicates objects with fresh ids when a page is duplicated', () => {
+    const next = duplicatePages(state(), [0]);
+    expect(next.objects!.filter((o) => o.page === 0)).toHaveLength(1);
+    expect(next.objects!.filter((o) => o.page === 1)).toHaveLength(1); // the copy
+  });
+
+  it('returns objects:[] for annotations-only callers (backward compatible)', () => {
+    const next = movePage({ pages: [pageRef(0), pageRef(1)], annotations: [] }, 0, 2);
+    expect(next.objects).toEqual([]);
   });
 });
