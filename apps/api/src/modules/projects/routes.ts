@@ -187,14 +187,16 @@ export async function projectsRoutes(app: FastifyInstance): Promise<void> {
       preHandler: [requireAuth],
     },
     async (request, reply) => {
-      const { filename, sha256, content } = await getDocumentContent(
+      const { filename, sha256, content, sourceType } = await getDocumentContent(
         app.db,
         request.user!.id,
         request.params.id,
         request.params.docId,
       );
+      const contentType =
+        sourceType === 'image' ? (content[0] === 0x89 ? 'image/png' : 'image/jpeg') : 'application/pdf';
       reply
-        .header('Content-Type', 'application/pdf')
+        .header('Content-Type', contentType)
         .header('Cache-Control', 'private, max-age=3600')
         .header('ETag', sha256)
         .header('Content-Disposition', `inline; filename="${encodeURIComponent(filename)}"`)

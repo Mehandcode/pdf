@@ -2,6 +2,7 @@
 // source document's bytes, register them in the EngineContext's DocSourceRegistry, hydrate the
 // annotations store with pages+annotations, seed NavigationHistory with settings.lastPage, and
 // reset the per-page undo/redo stacks.
+import { wrapImageAsPdf } from '@pdfsuite/pdf-engine';
 import type { ZoomMode } from '../../stores/viewer';
 import { projectsApi } from '../../api/client';
 import { annotationsReadWrite, useAnnotationsStore } from '../../stores/annotations';
@@ -30,7 +31,10 @@ export async function loadEditor(projectId: string): Promise<EngineContext> {
   // "merged lazily" — projects rarely have more than one source before Stage 4 lands).
   const documents = [...dto.documents].sort((a, b) => (a.role === 'primary' ? -1 : b.role === 'primary' ? 1 : 0));
   for (const doc of documents) {
-    const bytes = await projectsApi.getDocumentContent(dto.id, doc.id);
+    const raw = new Uint8Array(await projectsApi.getDocumentContent(dto.id, doc.id));
+    // WS2 — an 'image' document is stored as raw PNG/JPEG bytes; wrap it into a synthetic 1-page
+    // PDF so pdf.js (and the rest of the viewer/export pipeline) treats it uniformly.
+    const bytes = doc.sourceType === 'image' ? await wrapImageAsPdf(raw, raw[0] === 0x89 ? 'image/png' : 'image/jpeg') : raw;
     await engine.docs.load(doc.id, doc.role, bytes, doc.filename);
   }
 

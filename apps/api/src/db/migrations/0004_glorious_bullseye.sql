@@ -1,0 +1,2 @@
+ALTER TABLE "documents" ADD COLUMN "source_type" text DEFAULT 'pdf' NOT NULL;--> statement-breakpoint
+ALTER TABLE "documents" ADD CONSTRAINT "documents_source_type_check" CHECK ("documents"."source_type" IN ('pdf','image'));

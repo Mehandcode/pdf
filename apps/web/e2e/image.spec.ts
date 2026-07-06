@@ -95,4 +95,24 @@ test.describe('WS2 image insertion', () => {
     await expect.poll(async () => (await readObjects(page)).length).toBe(1);
     await expect(page.locator('[data-testid="object-layer-0"] img')).toHaveCount(1);
   });
+
+  test('opens an image FILE as a 1-page document and renders it', async ({ page }) => {
+    await page.goto('/login');
+    await registerUser(page.request, `e2e-imgdoc-${Date.now()}@example.com`);
+    await page.goto('/');
+
+    // Create a project from an image via the real create form (exercises useCreateProject's image
+    // branch on the client and wrapImageAsPdf on load).
+    await page
+      .locator('.create-project input[type=file]')
+      .setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: makePng(200, 150) });
+    await page.locator('.create-project input[type=text]').fill('Photo project');
+    await page.getByRole('button', { name: 'Create project' }).click();
+
+    // It navigates into the editor and loads (proves the wrapped image parsed as a valid PDF).
+    await waitForEditorLoaded(page);
+    await expect(page.getByTestId('page-total')).toHaveText('/ 1');
+    await expect(page.locator('[data-page-index="0"]')).toBeVisible();
+    await page.screenshot({ path: '/tmp/claude-1000/-home-dominic-projects-pdf/3c230977-cb61-421b-b896-e6d5652085ad/scratchpad/e2e-image-doc.png' });
+  });
 });

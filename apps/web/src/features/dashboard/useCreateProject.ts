@@ -11,16 +11,23 @@ import { projectsApi } from '../../api/client';
 import type { ProjectDTO } from '@pdfsuite/shared';
 
 export async function createProjectFromFile(file: File, name: string): Promise<ProjectDTO> {
-  const bytes = await file.arrayBuffer();
-  const registry = new DocSourceRegistry();
   const placeholderDocumentId = crypto.randomUUID();
+  const isImage = file.type === 'image/png' || file.type === 'image/jpeg';
 
   let pageCount: number;
-  try {
-    const loaded = await registry.load(placeholderDocumentId, 'primary', bytes, file.name);
-    pageCount = loaded.pageCount;
-  } finally {
-    registry.destroyAll();
+  if (isImage) {
+    // An image is a single-page 'image' document; the server stores the raw bytes and the client
+    // wraps them to a synthetic 1-page PDF on load (WS2). No pdf.js page-count needed.
+    pageCount = 1;
+  } else {
+    const bytes = await file.arrayBuffer();
+    const registry = new DocSourceRegistry();
+    try {
+      const loaded = await registry.load(placeholderDocumentId, 'primary', bytes, file.name);
+      pageCount = loaded.pageCount;
+    } finally {
+      registry.destroyAll();
+    }
   }
 
   const payload: ProjectPayload = {

@@ -63,7 +63,7 @@ export function CreateProjectForm({ disabled, disabledReason, onCreated }: Creat
               ref={fileInputRef}
               className="input"
               type="file"
-              accept="application/pdf"
+              accept="application/pdf,image/png,image/jpeg"
               onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
             />
           </label>

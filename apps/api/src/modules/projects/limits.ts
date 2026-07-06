@@ -190,6 +190,13 @@ export function loadImageMeta(bytes: Buffer): ImageMeta {
   throw new ApiError('VALIDATION', 'Only PNG or JPEG images are supported.');
 }
 
+/** Classify an uploaded file by magic bytes so create can take the PDF or image path. */
+export function sniffSourceType(bytes: Buffer): 'pdf' | 'image' {
+  const isPng = bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  return isPng || isJpeg ? 'image' : 'pdf';
+}
+
 export function checkAssetByteSize(sizeBytes: number): void {
   if (sizeBytes > MAX_ASSET_BYTES) {
     throw new ApiError('LIMIT_EXCEEDED', 'This image exceeds the maximum asset size.', {

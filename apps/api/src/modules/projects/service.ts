@@ -33,6 +33,7 @@ import {
   checkTotalPages,
   loadImageMeta,
   loadPdfMeta,
+  sniffSourceType,
 } from './limits';
 
 export function sha256Hex(bytes: Buffer): string {
@@ -50,7 +51,7 @@ function toDocumentRefDTO(doc: DocumentRow, role: 'primary' | 'merged'): Documen
     sizeBytes: doc.sizeBytes,
     pageCount: doc.pageCount,
     sha256: doc.sha256,
-    sourceType: 'pdf', // WS2: image documents (sourceType 'image') land with the asset/import work
+    sourceType: (doc.sourceType as 'pdf' | 'image') ?? 'pdf',
   };
 }
 
@@ -208,7 +209,15 @@ export async function createProject(
   limits: PlanLimits,
 ): Promise<ProjectDTO> {
   checkPdfByteSize(input.bytes.length, limits);
-  const { pageCount } = await loadPdfMeta(input.bytes);
+  // WS2 — an uploaded image becomes a 1-page 'image' document; PDFs keep the existing path.
+  const sourceType = sniffSourceType(input.bytes);
+  let pageCount: number;
+  if (sourceType === 'image') {
+    loadImageMeta(input.bytes); // validate PNG/JPEG (throws VALIDATION on anything else)
+    pageCount = 1;
+  } else {
+    pageCount = (await loadPdfMeta(input.bytes)).pageCount;
+  }
 
   return db.transaction(async (tx) => {
     const [{ value: projectCount }] = await tx
@@ -236,6 +245,7 @@ export async function createProject(
             sha256,
             sizeBytes: input.bytes.length,
             pageCount,
+            sourceType,
           })
           .returning()
       )[0];
@@ -444,7 +454,7 @@ export async function getDocumentContent(
   ownerId: string,
   projectId: string,
   documentId: string,
-): Promise<{ filename: string; sha256: string; content: Buffer }> {
+): Promise<{ filename: string; sha256: string; content: Buffer; sourceType: 'pdf' | 'image' }> {
   await requireOwnedProject(db, ownerId, projectId);
 
   const rows = await db
@@ -459,7 +469,12 @@ export async function getDocumentContent(
   }
 
   const { doc } = rows[0];
-  return { filename: doc.filename, sha256: doc.sha256, content: doc.content };
+  return {
+    filename: doc.filename,
+    sha256: doc.sha256,
+    content: doc.content,
+    sourceType: (doc.sourceType as 'pdf' | 'image') ?? 'pdf',
+  };
 }
 
 // ---- assets (WS2 — inserted images) ----

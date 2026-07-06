@@ -466,6 +466,29 @@ describe('projects', () => {
     expect(created.json().objects).toEqual([]);
   });
 
+  it('creates a project from an uploaded image (1-page image document, served as image/png)', async () => {
+    const { session } = await registerTestUser(t.app);
+    const { body, contentType } = buildMultipart(
+      [{ name: 'payload', value: JSON.stringify(payloadForPages(1)) }],
+      { name: 'document', filename: 'photo.png', contentType: 'image/png', content: pngBytes() },
+    );
+    const res = await t.app.inject(
+      authedRequest(session, { method: 'POST', url: '/api/projects', payload: body, headers: { 'content-type': contentType } }),
+    );
+    expect(res.statusCode).toBe(201);
+    const dto = res.json();
+    expect(dto.documents[0].sourceType).toBe('image');
+    expect(dto.documents[0].pageCount).toBe(1);
+    expect(dto.pages).toHaveLength(1);
+
+    const content = await t.app.inject({
+      method: 'GET',
+      url: `/api/projects/${dto.id}/documents/${dto.documents[0].id}/content`,
+      cookies: { sid: session.sid },
+    });
+    expect(content.headers['content-type']).toContain('image/png');
+  });
+
   it('fetches document content by id with the right content-type', async () => {
     const { session } = await registerTestUser(t.app);
     const created = await createProjectWithPages(t, session, 1);

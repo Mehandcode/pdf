@@ -100,6 +100,9 @@ export const documents = pgTable(
     sha256: text('sha256').notNull(),
     sizeBytes: integer('size_bytes').notNull(),
     pageCount: integer('page_count').notNull(),
+    // WS2 — 'image' documents store the original PNG/JPEG bytes; the client wraps them to a
+    // synthetic 1-page PDF on load so the viewer/export pipeline stays PDF-uniform.
+    sourceType: text('source_type').notNull().default('pdf'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -107,6 +110,7 @@ export const documents = pgTable(
     uniqueIndex('documents_owner_sha256_uq').on(t.ownerId, t.sha256),
     check('documents_size_bytes_check', sql`${t.sizeBytes} > 0`),
     check('documents_page_count_check', sql`${t.pageCount} > 0`),
+    check('documents_source_type_check', sql`${t.sourceType} IN ('pdf','image')`),
   ],
 );
 
