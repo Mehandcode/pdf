@@ -7,7 +7,9 @@ import { ExportError, exportDocx, exportPdf, parsePageRanges, type ExportProgres
 import type { EntitlementsDTO } from '@pdfsuite/shared';
 import { ApiError, entitlementsApi } from '../../api/client';
 import type { EngineContext } from '../../engine/EngineContext';
+import { projectsApi } from '../../api/client';
 import { useAnnotationsStore } from '../../stores/annotations';
+import { useObjectsStore } from '../../stores/objects';
 import { useProjectStore } from '../../stores/project';
 import { useViewerStore } from '../../stores/viewer';
 import { canShareFile, downloadBlob, printPdfBlob, sanitizeFilename, shareBlob } from './deliver';
@@ -38,6 +40,7 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
   const dto = useProjectStore((s) => s.current);
   const pages = useAnnotationsStore((s) => s.pages);
   const annotations = useAnnotationsStore((s) => s.annotations);
+  const objects = useObjectsStore((s) => s.objects);
   const currentPage = useViewerStore((s) => s.currentPage);
 
   const [format, setFormat] = useState<Format>('pdf');
@@ -83,10 +86,23 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
       const filenameBase = sanitizeFilename(dto.name);
       let blob: Blob;
       if (format === 'pdf') {
+        // AssetSource.get is synchronous, so pre-fetch every referenced image's bytes first.
+        const assetBytes = new Map<string, { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' }>();
+        const needed = new Set<string>();
+        for (const o of objects) if (o.type === 'image') needed.add(o.processedAssetId ?? o.asset.assetId);
+        for (const assetId of needed) {
+          const buf = await projectsApi.getAssetContent(dto.id, assetId);
+          const mime =
+            objects.find((o) => o.type === 'image' && (o.processedAssetId ?? o.asset.assetId) === assetId)?.asset.mime ??
+            'image/png';
+          assetBytes.set(assetId, { bytes: new Uint8Array(buf), mime });
+        }
         blob = await exportPdf({
           registry,
           pages,
           annotations,
+          objects,
+          assets: { get: (id) => assetBytes.get(id) },
           docMetadata: dto.docMetadata,
           selection,
           onProgress: (p) => setStep({ kind: 'generating', progress: p }),
@@ -118,7 +134,7 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
       }
       setStep({ kind: 'error', message: err instanceof Error ? err.message : 'Export failed.' });
     }
-  }, [dto, engine, format, pages, annotations, selection]);
+  }, [dto, engine, format, pages, annotations, objects, selection]);
 
   const onGenerate = useCallback((): void => {
     if (!canGenerate || !dto) return;
