@@ -64,12 +64,54 @@ export function toolLabel(tool: Annotation['tool']): string {
   return TOOL_LABELS[tool];
 }
 
+// ---- tool-TYPE filter (WS1 S4) ----
+// A "display kind" classifies a mark by *appearance*: a filled, border-less rect reads as a
+// highlight box (the Highlight preset, WS1 S3), distinct from a normal rectangle. This is a pure
+// classification of what the mark looks like — it claims no intent the schema can't verify.
+export type DisplayKind = Annotation['tool'] | 'highlight-area';
+
+export function displayKind(a: Annotation): DisplayKind {
+  if (a.tool === 'rect' && a.fill === true && a.thickness === 0) return 'highlight-area';
+  return a.tool;
+}
+
+export const DISPLAY_KIND_LABELS: Record<DisplayKind, string> = {
+  ...TOOL_LABELS,
+  'highlight-area': 'Highlight (box)',
+};
+
+export function displayKindLabel(kind: DisplayKind): string {
+  return DISPLAY_KIND_LABELS[kind];
+}
+
+/** null = no filter (everything passes). Otherwise an annotation passes iff its kind ∈ the set. */
+export type ToolTypeFilter = ReadonlySet<DisplayKind> | null;
+
+export function toolFilterMatches(filter: ToolTypeFilter, a: Annotation): boolean {
+  if (filter === null) return true;
+  return filter.has(displayKind(a));
+}
+
+/** Display kinds present in the doc, first-appearance order, with counts (chip-row data). */
+export function distinctDisplayKinds(
+  annotations: readonly Annotation[],
+): { kind: DisplayKind; count: number }[] {
+  const order: DisplayKind[] = [];
+  const counts = new Map<DisplayKind, number>();
+  for (const a of annotations) {
+    const k = displayKind(a);
+    if (!counts.has(k)) order.push(k);
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return order.map((kind) => ({ kind, count: counts.get(kind) ?? 0 }));
+}
+
 /** Row snippet: `content` first 80 chars for comment/link; tool name otherwise (§10). */
 export function snippetFor(a: Annotation): string {
   if ((a.tool === 'comment' || a.tool === 'link') && a.content) {
     return a.content.length > 80 ? `${a.content.slice(0, 80)}…` : a.content;
   }
-  return TOOL_LABELS[a.tool];
+  return displayKindLabel(displayKind(a));
 }
 
 /** Compact relative time ("just now", "5m ago", "3h ago", "2d ago", else local date). */

@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { Annotation } from '@pdfsuite/shared';
 import {
   dateFilterMatches,
+  displayKind,
+  displayKindLabel,
   distinctAuthors,
+  distinctDisplayKinds,
   relativeTime,
   snippetFor,
   sortForSidebar,
+  toolFilterMatches,
 } from './sidebarFilters';
 
 const NOW = new Date('2026-07-04T12:00:00.000Z');
@@ -104,5 +108,68 @@ describe('distinctAuthors', () => {
   it('returns unique authors in first-appearance order', () => {
     const list = [annot({ author: 'B' }), annot({ author: 'A' }), annot({ author: 'B' })];
     expect(distinctAuthors(list)).toEqual(['B', 'A']);
+  });
+});
+
+describe('displayKind (tool-type classification)', () => {
+  it('classifies a filled, border-less rect as a highlight box', () => {
+    expect(displayKind(annot({ tool: 'rect', fill: true, thickness: 0 }))).toBe('highlight-area');
+  });
+
+  it('a filled rect WITH a border is still a rectangle', () => {
+    expect(displayKind(annot({ tool: 'rect', fill: true, thickness: 2 }))).toBe('rect');
+  });
+
+  it('a hollow rect is a rectangle', () => {
+    expect(displayKind(annot({ tool: 'rect', fill: false, thickness: 2 }))).toBe('rect');
+  });
+
+  it('non-rect tools pass through unchanged', () => {
+    expect(displayKind(annot({ tool: 'pen' }))).toBe('pen');
+    expect(displayKind(annot({ tool: 'comment' }))).toBe('comment');
+  });
+
+  it('labels the highlight box distinctly, others as their tool label', () => {
+    expect(displayKindLabel('highlight-area')).toBe('Highlight (box)');
+    expect(displayKindLabel('rect')).toBe('Rectangle');
+  });
+
+  it('snippetFor uses the display kind for a highlight box', () => {
+    expect(snippetFor(annot({ tool: 'rect', fill: true, thickness: 0 }))).toBe('Highlight (box)');
+    expect(snippetFor(annot({ tool: 'rect', fill: false, thickness: 2 }))).toBe('Rectangle');
+  });
+});
+
+describe('toolFilterMatches', () => {
+  it('null filter passes everything', () => {
+    expect(toolFilterMatches(null, annot({ tool: 'pen' }))).toBe(true);
+  });
+
+  it('passes only annotations whose display kind is in the set', () => {
+    const filter = new Set(['pen', 'highlight-area'] as const);
+    expect(toolFilterMatches(filter, annot({ tool: 'pen' }))).toBe(true);
+    expect(toolFilterMatches(filter, annot({ tool: 'rect', fill: true, thickness: 0 }))).toBe(true);
+    expect(toolFilterMatches(filter, annot({ tool: 'rect', fill: false, thickness: 2 }))).toBe(false);
+    expect(toolFilterMatches(filter, annot({ tool: 'comment' }))).toBe(false);
+  });
+});
+
+describe('distinctDisplayKinds', () => {
+  it('returns kinds in first-appearance order with counts', () => {
+    const result = distinctDisplayKinds([
+      annot({ tool: 'pen' }),
+      annot({ tool: 'rect', fill: true, thickness: 0 }),
+      annot({ tool: 'pen' }),
+      annot({ tool: 'rect', fill: false, thickness: 2 }),
+    ]);
+    expect(result).toEqual([
+      { kind: 'pen', count: 2 },
+      { kind: 'highlight-area', count: 1 },
+      { kind: 'rect', count: 1 },
+    ]);
+  });
+
+  it('is empty for no annotations', () => {
+    expect(distinctDisplayKinds([])).toEqual([]);
   });
 });

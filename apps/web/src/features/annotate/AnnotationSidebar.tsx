@@ -6,12 +6,16 @@ import type { Annotation } from '@pdfsuite/shared';
 import { useAnnotationsStore } from '../../stores/annotations';
 import {
   dateFilterMatches,
+  displayKindLabel,
   distinctAuthors,
+  distinctDisplayKinds,
   relativeTime,
   snippetFor,
   sortForSidebar,
+  toolFilterMatches,
   toolLabel,
   type DateFilter,
+  type DisplayKind,
 } from './sidebarFilters';
 
 export interface AnnotationSidebarProps {
@@ -40,6 +44,8 @@ export function AnnotationSidebar({ onNavigate, maxAnnotations }: AnnotationSide
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [author, setAuthor] = useState('');
+  // null = no type filter (show all). Otherwise only these display kinds are shown.
+  const [kindFilter, setKindFilter] = useState<ReadonlySet<DisplayKind> | null>(null);
   const [edit, setEdit] = useState<EditState | null>(null);
 
   const filter: DateFilter = useMemo(() => {
@@ -48,13 +54,29 @@ export function AnnotationSidebar({ onNavigate, maxAnnotations }: AnnotationSide
   }, [preset, customFrom, customTo]);
 
   const authors = useMemo(() => distinctAuthors(annotations), [annotations]);
+  // Chip data comes from ALL annotations so the chip set stays stable while filtering.
+  const kinds = useMemo(() => distinctDisplayKinds(annotations), [annotations]);
+
+  const toggleKind = (k: DisplayKind): void => {
+    setKindFilter((prev) => {
+      const next = new Set(prev ?? []);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next.size === 0 ? null : next;
+    });
+  };
 
   const rows = useMemo(() => {
     const now = new Date();
     return sortForSidebar(
-      annotations.filter((a) => dateFilterMatches(filter, a.timestamp, now) && (!author || a.author === author)),
+      annotations.filter(
+        (a) =>
+          dateFilterMatches(filter, a.timestamp, now) &&
+          (!author || a.author === author) &&
+          toolFilterMatches(kindFilter, a),
+      ),
     );
-  }, [annotations, filter, author]);
+  }, [annotations, filter, author, kindFilter]);
 
   const navigateTo = (a: Annotation): void => {
     setSelection([a.id]);
@@ -88,6 +110,37 @@ export function AnnotationSidebar({ onNavigate, maxAnnotations }: AnnotationSide
 
   return (
     <aside className="annotation-sidebar" aria-label="Annotations">
+      {kinds.length > 0 && (
+        <div className="sidebar-chip-row" role="group" aria-label="Filter by annotation type">
+          <button
+            type="button"
+            className={`filter-chip${kindFilter === null ? ' filter-chip-active' : ''}`}
+            aria-pressed={kindFilter === null}
+            onClick={() => setKindFilter(null)}
+            title="Show all annotations."
+            data-testid="type-chip-all"
+          >
+            All
+          </button>
+          {kinds.map(({ kind, count }) => {
+            const active = kindFilter?.has(kind) ?? false;
+            return (
+              <button
+                key={kind}
+                type="button"
+                className={`filter-chip${active ? ' filter-chip-active' : ''}`}
+                aria-pressed={active}
+                onClick={() => toggleKind(kind)}
+                title={`Show only ${displayKindLabel(kind)} annotations.`}
+                data-testid="type-chip"
+              >
+                {displayKindLabel(kind)} <span className="filter-chip-count">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="sidebar-filters">
         <label className="toolbar-field">
           <span>Date</span>
