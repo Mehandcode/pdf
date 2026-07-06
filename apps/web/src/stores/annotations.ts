@@ -16,7 +16,11 @@ export interface ToolStyle {
   fill?: boolean;
 }
 
-const DEFAULT_TOOL_STYLES: Record<ToolId, ToolStyle> = {
+// Web-only style slots: the ten canonical ToolIds plus 'highlight' (WS1 S3), the filled-box
+// preset that commits as a canonical rect { fill:true, thickness:0 }.
+export type StyleToolId = ToolId | 'highlight';
+
+const DEFAULT_TOOL_STYLES: Record<StyleToolId, ToolStyle> = {
   pen: { color: '#1a1a1e', thickness: 2, opacity: 1 },
   highlighter: { color: '#ffe066', thickness: 12, opacity: 0.45 },
   'text-highlight': { color: '#ffe066', thickness: 0, opacity: 0.4 },
@@ -27,9 +31,10 @@ const DEFAULT_TOOL_STYLES: Record<ToolId, ToolStyle> = {
   link: { color: '#2f6fed', thickness: 0, opacity: 1 },
   signature: { color: '#1a1a1e', thickness: 2.5, opacity: 1 },
   line: { color: '#1a1a1e', thickness: 2, opacity: 1 },
+  highlight: { color: '#ffe066', thickness: 0, opacity: 0.35, fill: true },
 };
 
-export function defaultToolStyles(): Record<ToolId, ToolStyle> {
+export function defaultToolStyles(): Record<StyleToolId, ToolStyle> {
   return { ...DEFAULT_TOOL_STYLES };
 }
 
@@ -57,7 +62,7 @@ interface AnnotationsState {
   annotations: Annotation[];
   pages: PageRef[];
   selection: string[];
-  toolStyles: Record<ToolId, ToolStyle>;
+  toolStyles: Record<StyleToolId, ToolStyle>;
 
   byPage(page: number): Annotation[];
   applyCommand(cmd: Command): void;
@@ -66,7 +71,7 @@ interface AnnotationsState {
   canUndo(page: number): boolean;
   canRedo(page: number): boolean;
   setSelection(ids: string[]): void;
-  setToolStyle(tool: ToolId, patch: Partial<ToolStyle>): void;
+  setToolStyle(tool: StyleToolId, patch: Partial<ToolStyle>): void;
   /** Used by organizer sequence ops (§9.4/§11.3) to replace pages+annotations atomically. */
   setPagesAndAnnotations(pages: PageRef[], annotations: Annotation[]): void;
   hydrate(pages: PageRef[], annotations: Annotation[]): void;

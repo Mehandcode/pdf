@@ -216,7 +216,8 @@ export function EditorPage(): JSX.Element {
   const trySelectTool = useCallback(
     (tool: ActiveTool): void => {
       const vs = useViewerStore.getState();
-      if (tool === 'select' || tool === 'eraser') {
+      // 'highlight' is a free web-only preset (commits as rect) — never plan-gated.
+      if (tool === 'select' || tool === 'eraser' || tool === 'highlight') {
         vs.setActiveTool(tool);
         return;
       }

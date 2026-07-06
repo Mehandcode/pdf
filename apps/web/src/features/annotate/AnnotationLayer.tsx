@@ -6,7 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PageSize } from '@pdfsuite/pdf-engine';
 import { eraseAt, hitTest, rectToPdf, smoothPenStroke, toPdfPoint } from '@pdfsuite/pdf-engine';
 import type { ViewportLike } from '@pdfsuite/pdf-engine';
-import type { Annotation, Pt, RectPts, ToolId } from '@pdfsuite/shared';
+import type { Annotation, Pt, RectPts } from '@pdfsuite/shared';
+import { buildAnnotation, type CommitTool } from './commit';
 import { useAnnotationsStore } from '../../stores/annotations';
 import { useViewerStore } from '../../stores/viewer';
 import { useSessionStore } from '../../stores/session';
@@ -29,7 +30,8 @@ const HANDLE_SIZE = 9;
 
 type Gesture =
   | { kind: 'pen' | 'highlighter'; points: Pt[] }
-  | { kind: 'rect' | 'link'; start: Pt; current: Pt }
+  | { kind: 'rect'; start: Pt; current: Pt; active: 'rect' | 'highlight' }
+  | { kind: 'link'; start: Pt; current: Pt }
   | { kind: 'line'; start: Pt; current: Pt; shift: boolean }
   | { kind: 'eraser'; last: Pt; workingSet: Map<string, Annotation>; removedOriginals: Map<string, Annotation> }
   | { kind: 'move'; ids: string[]; startPdf: Pt; currentPdf: Pt; originals: Annotation[]; linkOpenCandidate?: string }
@@ -160,7 +162,7 @@ export function AnnotationLayer({ pageIndex, pageSize, viewport, cssWidth, cssHe
       ctx.stroke();
       ctx.restore();
     } else if (g.kind === 'rect') {
-      const style = toolStyles.rect;
+      const style = toolStyles[g.active];
       const r = normalizeRect(g.start, g.current);
       ctx.save();
       ctx.globalAlpha = style.opacity;
@@ -218,21 +220,14 @@ export function AnnotationLayer({ pageIndex, pageSize, viewport, cssWidth, cssHe
   }, [clearWet, paintCommitted]);
 
   const commitAnnotation = useCallback(
-    (tool: ToolId, pointsOrBounds: Annotation['pointsOrBounds'], contentOverride?: string | null) => {
-      const style = toolStyles[tool];
-      const annotation: Annotation = {
-        id: crypto.randomUUID(),
-        page: pageIndex,
-        author: displayName,
-        timestamp: new Date().toISOString(),
-        tool,
+    (active: CommitTool, pointsOrBounds: Annotation['pointsOrBounds'], contentOverride?: string | null) => {
+      const annotation = buildAnnotation(
+        active,
+        toolStyles[active],
         pointsOrBounds,
-        color: style.color,
-        thickness: style.thickness,
-        opacity: style.opacity,
-        content: contentOverride ?? null,
-        ...(tool === 'rect' ? { fill: style.fill ?? false } : {}),
-      };
+        { id: crypto.randomUUID(), page: pageIndex, author: displayName, timestamp: new Date().toISOString() },
+        contentOverride ?? null,
+      );
       applyCommand({ kind: 'add', page: pageIndex, annotations: [annotation] });
       return annotation;
     },
@@ -352,8 +347,13 @@ export function AnnotationLayer({ pageIndex, pageSize, viewport, cssWidth, cssHe
         scheduleFrame();
         return;
       }
-      if (activeTool === 'rect' || activeTool === 'link') {
-        gestureRef.current = { kind: activeTool, start: vp, current: vp };
+      if (activeTool === 'rect' || activeTool === 'highlight') {
+        gestureRef.current = { kind: 'rect', start: vp, current: vp, active: activeTool };
+        scheduleFrame();
+        return;
+      }
+      if (activeTool === 'link') {
+        gestureRef.current = { kind: 'link', start: vp, current: vp };
         scheduleFrame();
         return;
       }
@@ -440,7 +440,7 @@ export function AnnotationLayer({ pageIndex, pageSize, viewport, cssWidth, cssHe
       if (g.kind === 'rect') {
         if (exceedsDragThreshold(g.start, g.current)) {
           const r = rectToPdf(viewport, normalizeRect(g.start, g.current));
-          if (r.width >= 4 && r.height >= 4) commitAnnotation('rect', { type: 'bounds', ...r });
+          if (r.width >= 4 && r.height >= 4) commitAnnotation(g.active, { type: 'bounds', ...r });
         }
         endGesture();
         return;

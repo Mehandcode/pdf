@@ -2,8 +2,9 @@
 // eraser, per-tool style controls (color/thickness/opacity, rect hollow/filled), eraser radius
 // slider, per-page undo/redo + clear-page, and plan gating (§7.2 — locked premium tools show a
 // lock badge and trigger the upsell affordance instead of activating).
+import { Fragment } from 'react';
 import type { ToolId } from '@pdfsuite/shared';
-import { useAnnotationsStore } from '../../stores/annotations';
+import { useAnnotationsStore, type StyleToolId } from '../../stores/annotations';
 import { useViewerStore, type ActiveTool } from '../../stores/viewer';
 
 export const TOOL_DEFS: { id: ToolId; label: string; icon: string; key: string }[] = [
@@ -71,7 +72,7 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
     applyCommand({ kind: 'clearPage', page: currentPage, removed: pageAnnotations });
   };
 
-  const styleTool: ToolId | null = activeTool !== 'select' && activeTool !== 'eraser' ? activeTool : null;
+  const styleTool: StyleToolId | null = activeTool !== 'select' && activeTool !== 'eraser' ? activeTool : null;
   const style = styleTool ? toolStyles[styleTool] : null;
 
   const toolButton = (id: ActiveTool, label: string, icon: string, keyHint: string, locked = false): JSX.Element => (
@@ -83,7 +84,8 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
       aria-label={`${label}${locked ? ' (premium)' : ''}`}
       title={`${label} (${keyHint})${locked ? ' — Premium plan required' : ''}`}
       onClick={() => {
-        if (id === 'select' || id === 'eraser') setActiveTool(id);
+        // 'highlight' is a free web-only preset (commits as rect) — never gated, set directly.
+        if (id === 'select' || id === 'eraser' || id === 'highlight') setActiveTool(id);
         else pickTool(id);
       }}
       data-testid={`tool-${id}`}
@@ -100,7 +102,13 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
   return (
     <div className="annotate-toolbar" role="toolbar" aria-label="Annotation tools">
       {toolButton('select', 'Select', '⬚', 'V')}
-      {TOOL_DEFS.map((t) => toolButton(t.id, t.label, t.icon, t.key, isLocked(t.id)))}
+      {TOOL_DEFS.map((t) => (
+        <Fragment key={t.id}>
+          {/* Highlight (filled box, no border) sits immediately LEFT of Rectangle (WS1 S3). */}
+          {t.id === 'rect' && toolButton('highlight', 'Highlight', '■', 'Y')}
+          {toolButton(t.id, t.label, t.icon, t.key, isLocked(t.id))}
+        </Fragment>
+      ))}
       {toolButton('eraser', 'Eraser', '⌫', 'E')}
 
       <span className="toolbar-sep" aria-hidden="true" />
@@ -143,7 +151,8 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
               className="swatch-custom"
             />
           </span>
-          {!['comment', 'link', 'text-highlight'].includes(styleTool) && (
+          {/* Highlight pins thickness to 0 (border-less), so no Width control. */}
+          {!['comment', 'link', 'text-highlight', 'highlight'].includes(styleTool) && (
             <label className="toolbar-field">
               <span>Width</span>
               <input

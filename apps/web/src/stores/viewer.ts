@@ -19,7 +19,9 @@ export const ZOOM_STEPS = [25, 33, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200,
 export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 8;
 
-export type ActiveTool = ToolId | 'select' | 'eraser';
+// 'highlight' (WS1 S3) is a WEB-ONLY tool id — it never reaches the payload; it commits as a
+// canonical filled, border-less rect. See features/annotate/commit.ts (single exit point).
+export type ActiveTool = ToolId | 'select' | 'eraser' | 'highlight';
 
 export interface ScrollRequest {
   page: number;
