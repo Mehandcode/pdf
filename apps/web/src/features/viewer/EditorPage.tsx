@@ -17,7 +17,10 @@ import { AnnotationSidebar } from '../annotate/AnnotationSidebar';
 import { SignatureDialog } from '../annotate/SignatureDialog';
 import { ExportDialog } from '../export';
 import { ThumbnailGrid } from '../organizer';
+import { extractPositionedText } from '@pdfsuite/pdf-engine';
 import { loadEditor } from './editorLoader';
+import { FindBar } from './FindBar';
+import { searchAllPages, type PageText } from './findController';
 import { NavBar } from './NavBar';
 import { NavigationBridge } from './navigationController';
 import { stepZoomPercent } from './pageGeometry';
@@ -36,6 +39,7 @@ const TOOL_MNEMONICS: Record<string, ActiveTool> = {
   k: 'link',
   g: 'signature',
   e: 'eraser',
+  y: 'highlight',
 };
 
 declare global {
@@ -380,6 +384,59 @@ export function EditorPage(): JSX.Element {
     [adjacent, jumpTo, uiBack, uiForward, deleteSelection, trySelectTool],
   );
 
+  // ---- Find (WS1 S6) ----
+  const findOpen = useViewerStore((s) => s.findOpen);
+  const findQuery = useViewerStore((s) => s.findQuery);
+  const pages = useAnnotationsStore((s) => s.pages);
+  const pageTextsRef = useRef<PageText[] | null>(null);
+
+  // Page-sequence changes invalidate the cached per-page text (page indices shifted).
+  useEffect(() => {
+    pageTextsRef.current = null;
+  }, [pages]);
+
+  // Ctrl/Cmd+F opens the in-app find bar — registered at window level while the editor is mounted
+  // so it works regardless of focus, and scoped to the editor so browser find is untouched
+  // elsewhere (WS1 §2.4).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        useViewerStore.getState().openFind();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const runFind = useCallback(
+    async (query: string): Promise<void> => {
+      if (!engine) return;
+      if (!pageTextsRef.current) {
+        const refs = useAnnotationsStore.getState().pages;
+        const texts: PageText[] = [];
+        for (let i = 0; i < refs.length; i++) {
+          try {
+            const page = await engine.docs.getPage(refs[i].documentId, refs[i].sourcePageIndex);
+            texts.push({ page: i, items: await extractPositionedText(page) });
+          } catch {
+            texts.push({ page: i, items: [] });
+          }
+        }
+        pageTextsRef.current = texts;
+      }
+      useViewerStore.getState().setFindResults(searchAllPages(pageTextsRef.current, query));
+    },
+    [engine],
+  );
+
+  // Debounced search whenever the query (or page order) changes while find is open.
+  useEffect(() => {
+    if (!findOpen) return;
+    const t = setTimeout(() => void runFind(findQuery), 200);
+    return () => clearTimeout(t);
+  }, [findOpen, findQuery, pages, runFind]);
+
   const canBack = navVersion >= 0 && engine !== null && engine.nav.canBack();
   const canForward = navVersion >= 0 && engine !== null && engine.nav.canForward();
   const upsellLabel = upsellTool ? TOOL_DEFS.find((t) => t.id === upsellTool)?.label ?? upsellTool : null;
@@ -407,6 +464,7 @@ export function EditorPage(): JSX.Element {
         onLockedTool={(tool) => setUpsellTool(tool)}
         onSignatureTool={() => setSignatureOpen(true)}
       />
+      <FindBar onJump={(p) => jumpTo(p, 'jump')} />
 
       <div className="editor-main">
         {loadError && (

@@ -5,6 +5,7 @@
 // `navVersion`, the current page indicator, etc).
 import { create } from 'zustand';
 import type { Pt, ToolId } from '@pdfsuite/shared';
+import { stepIndex, type FindHit } from '../features/viewer/findController';
 
 export type ZoomMode = { kind: 'percent'; value: number } | { kind: 'fit-width' } | { kind: 'fit-page' };
 
@@ -41,6 +42,11 @@ interface ViewerState {
   sidebarOpen: boolean;
   scrollRequest: ScrollRequest | null;
   pendingSignature: PendingSignature | null;
+  // Find (WS1 S6). Matches are ephemeral — never saved; cleared on close.
+  findOpen: boolean;
+  findQuery: string;
+  findMatches: FindHit[];
+  findActiveIndex: number;
 
   setZoomMode(mode: ZoomMode): void;
   setZoom(zoom: number): void;
@@ -54,6 +60,11 @@ interface ViewerState {
   clearScrollRequest(): void;
   setPendingSignature(sig: PendingSignature | null): void;
   clearPendingSignature(): void;
+  openFind(): void;
+  closeFind(): void;
+  setFindQuery(q: string): void;
+  setFindResults(matches: FindHit[]): void;
+  stepFind(dir: 1 | -1): void;
   reset(): void;
 }
 
@@ -70,6 +81,10 @@ const initial = {
   sidebarOpen: false,
   scrollRequest: null as ScrollRequest | null,
   pendingSignature: null as PendingSignature | null,
+  findOpen: false,
+  findQuery: '',
+  findMatches: [] as FindHit[],
+  findActiveIndex: -1,
 };
 
 export const useViewerStore = create<ViewerState>((set) => ({
@@ -112,7 +127,22 @@ export const useViewerStore = create<ViewerState>((set) => ({
   clearPendingSignature() {
     set({ pendingSignature: null });
   },
+  openFind() {
+    set({ findOpen: true });
+  },
+  closeFind() {
+    set({ findOpen: false, findQuery: '', findMatches: [], findActiveIndex: -1 });
+  },
+  setFindQuery(findQuery) {
+    set({ findQuery });
+  },
+  setFindResults(findMatches) {
+    set({ findMatches, findActiveIndex: findMatches.length > 0 ? 0 : -1 });
+  },
+  stepFind(dir) {
+    set((s) => ({ findActiveIndex: stepIndex(s.findActiveIndex, s.findMatches.length, dir) }));
+  },
   reset() {
-    set({ ...initial, scrollRequest: null, pendingSignature: null });
+    set({ ...initial, scrollRequest: null, pendingSignature: null, findMatches: [] });
   },
 }));
