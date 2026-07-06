@@ -69,6 +69,7 @@ function toProjectSummaryDTO(row: {
   annotations: Annotation[];
   updatedAt: Date;
   createdAt: Date;
+  lastOpenedAt: Date | null;
 }): ProjectSummaryDTO {
   return {
     id: row.id,
@@ -77,6 +78,7 @@ function toProjectSummaryDTO(row: {
     annotationCount: row.annotations.length,
     updatedAt: row.updatedAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
+    lastOpenedAt: row.lastOpenedAt ? row.lastOpenedAt.toISOString() : null,
   };
 }
 
@@ -246,6 +248,12 @@ export async function createProject(
 export async function getProject(db: Db, ownerId: string, projectId: string): Promise<ProjectDTO> {
   const row = await requireOwnedProject(db, ownerId, projectId);
   const { dtos } = await fetchProjectDocuments(db, projectId);
+  // WS1 §4.3 — open-touch: record recency. Sets ONLY last_opened_at (never updated_at, the
+  // optimistic-concurrency token), so opening a project can never provoke a phantom save conflict.
+  await db
+    .update(projects)
+    .set({ lastOpenedAt: new Date() })
+    .where(and(eq(projects.id, projectId), eq(projects.ownerId, ownerId)));
   return toProjectDTO(row, dtos);
 }
 

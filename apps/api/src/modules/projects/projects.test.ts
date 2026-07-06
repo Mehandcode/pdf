@@ -296,6 +296,56 @@ describe('projects', () => {
     expect(res.statusCode).toBe(404);
   });
 
+  it('records last_opened_at on open and surfaces it in the summary (null until opened)', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+
+    const listBefore = await t.app.inject({ method: 'GET', url: '/api/projects', cookies: { sid: session.sid } });
+    expect(listBefore.json().projects[0].lastOpenedAt).toBeNull();
+
+    const open = await t.app.inject({ method: 'GET', url: `/api/projects/${dto.id}`, cookies: { sid: session.sid } });
+    expect(open.statusCode).toBe(200);
+
+    const listAfter = await t.app.inject({ method: 'GET', url: '/api/projects', cookies: { sid: session.sid } });
+    const summary = listAfter.json().projects[0];
+    expect(typeof summary.lastOpenedAt).toBe('string');
+    expect(Number.isNaN(Date.parse(summary.lastOpenedAt))).toBe(false);
+  });
+
+  it('open-touch records recency without bumping updatedAt (no phantom save conflict)', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+
+    const open = await t.app.inject({ method: 'GET', url: `/api/projects/${dto.id}`, cookies: { sid: session.sid } });
+    // A GET must never move the optimistic-concurrency token.
+    expect(open.json().updatedAt).toBe(dto.updatedAt);
+
+    // Saving with the pre-open baseUpdatedAt still succeeds (would 409 if the open bumped updatedAt).
+    const save = await t.app.inject(
+      authedRequest(session, {
+        method: 'PUT',
+        url: `/api/projects/${dto.id}`,
+        payload: { ...dto, name: 'Renamed', baseUpdatedAt: dto.updatedAt },
+      }),
+    );
+    expect(save.statusCode).toBe(200);
+  });
+
+  it('does not record last_opened_at when a non-owner is refused', async () => {
+    const { session: owner } = await registerTestUser(t.app, { email: 'recency-owner@example.com' });
+    const created = await createProjectWithPages(t, owner, 1);
+    const dto = created.json();
+    const { session: other } = await registerTestUser(t.app, { email: 'recency-other@example.com' });
+
+    const refused = await t.app.inject({ method: 'GET', url: `/api/projects/${dto.id}`, cookies: { sid: other.sid } });
+    expect(refused.statusCode).toBe(404);
+
+    const list = await t.app.inject({ method: 'GET', url: '/api/projects', cookies: { sid: owner.sid } });
+    expect(list.json().projects[0].lastOpenedAt).toBeNull();
+  });
+
   it('fetches document content by id with the right content-type', async () => {
     const { session } = await registerTestUser(t.app);
     const created = await createProjectWithPages(t, session, 1);

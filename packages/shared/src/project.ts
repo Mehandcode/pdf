@@ -56,5 +56,6 @@ export const ProjectSummaryDTOSchema = z.object({
   annotationCount: z.number(),
   updatedAt: z.string().datetime(),
   createdAt: z.string().datetime(),
+  lastOpenedAt: z.string().datetime().nullable(), // WS1 §4.2 — null = never opened since deploy
 });
 export type ProjectSummaryDTO = z.infer<typeof ProjectSummaryDTOSchema>;

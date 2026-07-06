@@ -126,6 +126,9 @@ export const projects = pgTable(
     schemaVersion: integer('schema_version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    // WS1 §4.1 — recency metadata; set only by the open-touch (GET /projects/:id),
+    // NEVER by Save (updated_at stays the optimistic-concurrency token). NULL = never opened.
+    lastOpenedAt: timestamp('last_opened_at', { withTimezone: true }),
   },
   (t) => [
     index('projects_owner_updated_idx').on(t.ownerId, t.updatedAt),
