@@ -8,12 +8,24 @@ export function objectBounds(o: DocObject): DocObject['bounds'] {
   return o.bounds;
 }
 
-/** Topmost object on `page` whose (rotation-aware) footprint contains `pt`, or null. */
-export function topmostObjectAt(objects: readonly DocObject[], page: number, pt: Pt): DocObject | null {
+/**
+ * Topmost object on `page` whose (rotation-aware) footprint contains `pt`, or null. `tolerancePdf`
+ * grows each object's footprint outward (PDF points) so small objects stay clickable.
+ */
+export function topmostObjectAt(
+  objects: readonly DocObject[],
+  page: number,
+  pt: Pt,
+  tolerancePdf = 0,
+): DocObject | null {
   for (let i = objects.length - 1; i >= 0; i--) {
     const o = objects[i];
     if (o.page !== page) continue;
-    if (pointInBoundsRotated(o.bounds, o.rotation, pt)) return o;
+    const b =
+      tolerancePdf > 0
+        ? { x: o.bounds.x - tolerancePdf, y: o.bounds.y - tolerancePdf, width: o.bounds.width + 2 * tolerancePdf, height: o.bounds.height + 2 * tolerancePdf }
+        : o.bounds;
+    if (pointInBoundsRotated(b, o.rotation, pt)) return o;
   }
   return null;
 }

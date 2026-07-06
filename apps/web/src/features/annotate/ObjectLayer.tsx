@@ -86,7 +86,9 @@ export function ObjectLayer({ pageIndex, pageSize, viewport, cssWidth, cssHeight
         placePending(pdf);
         return;
       }
-      const hit = topmostObjectAt(pageObjects, pageIndex, pdf);
+      // ~6 CSS px of slack (converted to PDF points) so small images stay easy to grab.
+      const tolerance = 6 / viewport.scale;
+      const hit = topmostObjectAt(pageObjects, pageIndex, pdf, tolerance);
       if (hit) {
         useObjectsStore.getState().select(hit.id);
         gestureRef.current = { kind: 'move', id: hit.id, startPdf: pdf, bounds0: hit.bounds };

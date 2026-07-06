@@ -29,4 +29,10 @@ describe('topmostObjectAt', () => {
     const hit = topmostObjectAt([under, over], 0, { x: 15, y: 15 });
     expect(hit?.id).toBe('over');
   });
+
+  it('tolerance grows the footprint so tiny objects stay clickable', () => {
+    const tiny = img('tiny', 0, 100, 100, 1, 1); // 1pt box at (100,100)
+    expect(topmostObjectAt([tiny], 0, { x: 103, y: 103 })).toBeNull(); // outside without tolerance
+    expect(topmostObjectAt([tiny], 0, { x: 103, y: 103 }, 5)?.id).toBe('tiny'); // within +5pt
+  });
 });
