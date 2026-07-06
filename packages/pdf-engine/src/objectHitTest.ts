@@ -25,7 +25,9 @@ export function topmostObjectAt(
       tolerancePdf > 0
         ? { x: o.bounds.x - tolerancePdf, y: o.bounds.y - tolerancePdf, width: o.bounds.width + 2 * tolerancePdf, height: o.bounds.height + 2 * tolerancePdf }
         : o.bounds;
-    if (pointInBoundsRotated(b, o.rotation, pt)) return o;
+    // Only image objects carry a rotation; regions (blur/redaction) are axis-aligned.
+    const rotation = 'rotation' in o ? o.rotation : 0;
+    if (pointInBoundsRotated(b, rotation, pt)) return o;
   }
   return null;
 }

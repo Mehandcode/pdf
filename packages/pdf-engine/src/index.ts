@@ -17,6 +17,8 @@ export * from './textSearch';
 export * from './imageDoc';
 export * from './objectGeometry';
 export * from './objectHitTest';
+export * from './pixelOps';
+export * from './compressPdf';
 export * from './exportDocx';
 export * from './textDiff';
 export * from './rasterCompare';

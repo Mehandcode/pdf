@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DocObjectSchema, ImageObjectSchema } from './objects';
+import { BlurRegionSchema, DocObjectSchema, ImageObjectSchema, RedactionRegionSchema } from './objects';
 import { ProjectPayloadSchema } from './project';
 
 const imageObj = {
@@ -56,5 +56,37 @@ describe('ProjectPayload.objects (additive, backward compatible)', () => {
     const parsed = ProjectPayloadSchema.parse({ ...base, objects: [imageObj] });
     expect(parsed.objects).toHaveLength(1);
     expect(parsed.objects[0].type).toBe('image');
+  });
+});
+
+describe('WS3 blur + redaction region schemas', () => {
+  const base = { id: '55555555-5555-4555-8555-555555555555', page: 0, bounds: { x: 1, y: 2, width: 30, height: 10 } };
+
+  it('parses a blur region', () => {
+    const b = BlurRegionSchema.parse({ ...base, type: 'blur', radiusPt: 8 });
+    expect(b.type).toBe('blur');
+    expect(b.radiusPt).toBe(8);
+  });
+
+  it('redaction fill defaults to black', () => {
+    const r = RedactionRegionSchema.parse({ ...base, type: 'redaction' });
+    expect(r.fill).toBe('#000000');
+  });
+
+  it('the DocObject union discriminates blur / redaction / image by type', () => {
+    expect(DocObjectSchema.parse({ ...base, type: 'blur', radiusPt: 4 }).type).toBe('blur');
+    expect(DocObjectSchema.parse({ ...base, type: 'redaction' }).type).toBe('redaction');
+  });
+
+  it('an image object accepts an optional compression setting', () => {
+    const img = ImageObjectSchema.parse({
+      id: base.id,
+      type: 'image',
+      page: 0,
+      bounds: base.bounds,
+      asset: { assetId: '66666666-6666-4666-8666-666666666666', sha256: 's', mime: 'image/jpeg', naturalWidth: 4, naturalHeight: 4 },
+      compression: { format: 'jpeg', quality: 0.6 },
+    });
+    expect(img.compression?.quality).toBe(0.6);
   });
 });

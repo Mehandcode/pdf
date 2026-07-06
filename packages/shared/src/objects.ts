@@ -16,6 +16,14 @@ export const ObjectAssetRefSchema = z.object({
 });
 export type ObjectAssetRef = z.infer<typeof ObjectAssetRefSchema>;
 
+// WS3 — how an image object should be re-encoded (compression). Consumed at export.
+export const ImageCompressionSchema = z.object({
+  format: z.enum(['jpeg', 'webp']),
+  quality: z.number().min(0.1).max(1),
+  maxDim: z.number().int().positive().optional(), // longest-edge cap in px
+});
+export type ImageCompression = z.infer<typeof ImageCompressionSchema>;
+
 export const ImageObjectSchema = z.object({
   id: z.string().uuid(),
   type: z.literal('image'),
@@ -25,11 +33,38 @@ export const ImageObjectSchema = z.object({
   opacity: z.number().min(0).max(1).default(1),
   asset: ObjectAssetRefSchema,
   processedAssetId: z.string().uuid().optional(), // WS3 fills (compressed/redacted derivative)
+  compression: ImageCompressionSchema.optional(), // WS3 — re-encode settings
   previewDataUri: z.string().max(12_000).optional(), // optional ≤~8KB downscaled paint-ahead
 });
 export type ImageObject = z.infer<typeof ImageObjectSchema>;
 
-// Discriminated union scaffold. WS3 adds 'blur' | 'redaction'; WS4 adds 'text'. Additive: new
-// variants slot in here without touching existing ones.
-export const DocObjectSchema = z.discriminatedUnion('type', [ImageObjectSchema]);
+// WS3 — soft blur: a NON-destructive visual obscure of a region. Underlying content survives on
+// export (this is why it is honestly labelled "blur", not redaction).
+export const BlurRegionSchema = z.object({
+  id: z.string().uuid(),
+  type: z.literal('blur'),
+  page: z.number().int().min(0),
+  bounds: RectPtsSchema, // PDF points, lower-left origin
+  radiusPt: z.number().positive().max(72),
+});
+export type BlurRegion = z.infer<typeof BlurRegionSchema>;
+
+// WS3 — TRUE redaction: on export the page is rasterized and the region's pixels overwritten, so
+// nothing underneath (native text, our text/image objects, annotations) is recoverable.
+export const RedactionRegionSchema = z.object({
+  id: z.string().uuid(),
+  type: z.literal('redaction'),
+  page: z.number().int().min(0),
+  bounds: RectPtsSchema,
+  fill: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#000000'),
+  label: z.string().max(60).optional(), // optional exemption code overprinted on the mark
+});
+export type RedactionRegion = z.infer<typeof RedactionRegionSchema>;
+
+// Discriminated union scaffold. WS4 adds 'text'. Additive: new variants slot in here.
+export const DocObjectSchema = z.discriminatedUnion('type', [
+  ImageObjectSchema,
+  BlurRegionSchema,
+  RedactionRegionSchema,
+]);
 export type DocObject = z.infer<typeof DocObjectSchema>;
