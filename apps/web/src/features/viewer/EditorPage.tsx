@@ -5,7 +5,7 @@
 // 409-conflict handling (§12.3).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import type { EntitlementsDTO, ToolId } from '@pdfsuite/shared';
+import type { EntitlementsDTO, PremiumFeature, ToolId } from '@pdfsuite/shared';
 import { entitlementsApi, projectsApi } from '../../api/client';
 import { destroyEngineContext, type EngineContext, type NavMeta } from '../../engine/EngineContext';
 import { useAnnotationsStore } from '../../stores/annotations';
@@ -42,7 +42,17 @@ const TOOL_MNEMONICS: Record<string, ActiveTool> = {
   e: 'eraser',
   y: 'highlight',
   i: 'image',
+  b: 'blur',
+  x: 'redaction',
 };
+
+// WS3 — object-model modes that own the objects store (image/blur/redaction), as opposed to the
+// annotation tools. Used to route undo/redo, delete, and escape to the right store.
+function isObjectTool(tool: ActiveTool): boolean {
+  return tool === 'image' || tool === 'blur' || tool === 'redaction';
+}
+
+const FEATURE_LABELS: Record<PremiumFeature, string> = { blur: 'Blur', redaction: 'Redaction' };
 
 declare global {
   interface Window {
@@ -64,6 +74,7 @@ export function EditorPage(): JSX.Element {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [entitlements, setEntitlements] = useState<EntitlementsDTO | null>(null);
   const [upsellTool, setUpsellTool] = useState<ToolId | null>(null);
+  const [upsellFeature, setUpsellFeature] = useState<PremiumFeature | null>(null);
   const [signatureOpen, setSignatureOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const organizerOpen = useOrganizerStore((s) => s.open);
@@ -220,12 +231,22 @@ export function EditorPage(): JSX.Element {
 
   // ---- tools ----
   const allowedTools = entitlements ? entitlements.limits.allowedTools : null;
+  const premiumFeatures = entitlements ? entitlements.limits.premiumFeatures : null;
 
   const trySelectTool = useCallback(
     (tool: ActiveTool): void => {
       const vs = useViewerStore.getState();
       // 'highlight' (rect preset) and 'image' (object mode) are web-only modes — never plan-gated.
       if (tool === 'select' || tool === 'eraser' || tool === 'highlight' || tool === 'image') {
+        vs.setActiveTool(tool);
+        return;
+      }
+      // 'blur'/'redaction' (WS3) are also web-only modes, gated by premiumFeatures, not allowedTools.
+      if (tool === 'blur' || tool === 'redaction') {
+        if (premiumFeatures !== null && !premiumFeatures.includes(tool)) {
+          setUpsellFeature(tool);
+          return;
+        }
         vs.setActiveTool(tool);
         return;
       }
@@ -239,7 +260,7 @@ export function EditorPage(): JSX.Element {
       }
       vs.setActiveTool(tool);
     },
-    [allowedTools],
+    [allowedTools, premiumFeatures],
   );
 
   const deleteSelection = useCallback((): void => {
@@ -305,7 +326,7 @@ export function EditorPage(): JSX.Element {
       }
       if (mod && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
-        if (vs.activeTool === 'image') {
+        if (isObjectTool(vs.activeTool)) {
           const os = useObjectsStore.getState();
           if (e.shiftKey) os.redo();
           else os.undo();
@@ -377,15 +398,15 @@ export function EditorPage(): JSX.Element {
         case 'Delete':
         case 'Backspace': {
           e.preventDefault();
-          if (vs.activeTool === 'image') {
+          if (isObjectTool(vs.activeTool)) {
             const os = useObjectsStore.getState();
             if (os.selectedId) os.remove(os.selectedId);
           } else deleteSelection();
           return;
         }
         case 'Escape':
-          if (vs.activeTool === 'image') {
-            if (vs.pendingImageAsset) useViewerStore.getState().setPendingImageAsset(null);
+          if (isObjectTool(vs.activeTool)) {
+            if (vs.activeTool === 'image' && vs.pendingImageAsset) useViewerStore.getState().setPendingImageAsset(null);
             else useObjectsStore.getState().select(null);
           } else if (as.selection.length > 0) as.setSelection([]);
           else vs.setActiveTool('select');
@@ -477,6 +498,8 @@ export function EditorPage(): JSX.Element {
       <AnnotateToolbar
         allowedTools={allowedTools}
         onLockedTool={(tool) => setUpsellTool(tool)}
+        premiumFeatures={premiumFeatures}
+        onLockedFeature={(feature) => setUpsellFeature(feature)}
         onSignatureTool={() => setSignatureOpen(true)}
       />
       <FindBar onJump={(p) => jumpTo(p, 'jump')} />
@@ -514,6 +537,27 @@ export function EditorPage(): JSX.Element {
             </p>
             <div className="navbar-group">
               <button type="button" className="btn btn-small" onClick={() => setUpsellTool(null)}>
+                Not now
+              </button>
+              <span className="navbar-spacer" />
+              <button type="button" className="btn btn-small btn-primary" onClick={() => navigate('/pricing')}>
+                See plans
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {upsellFeature && (
+        <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && setUpsellFeature(null)}>
+          <div className="modal-card" role="dialog" aria-modal="true" aria-label="Premium feature">
+            <h2>{FEATURE_LABELS[upsellFeature]} is a Premium feature</h2>
+            <p className="muted">
+              Upgrade to Premium to use {FEATURE_LABELS[upsellFeature].toLowerCase()}, autosave, larger documents and
+              unlimited exports.
+            </p>
+            <div className="navbar-group">
+              <button type="button" className="btn btn-small" onClick={() => setUpsellFeature(null)}>
                 Not now
               </button>
               <span className="navbar-spacer" />

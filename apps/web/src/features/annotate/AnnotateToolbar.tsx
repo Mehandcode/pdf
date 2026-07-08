@@ -3,10 +3,33 @@
 // slider, per-page undo/redo + clear-page, and plan gating (§7.2 — locked premium tools show a
 // lock badge and trigger the upsell affordance instead of activating).
 import { Fragment } from 'react';
-import type { ToolId } from '@pdfsuite/shared';
+import type { PremiumFeature, ToolId } from '@pdfsuite/shared';
 import { useAnnotationsStore, type StyleToolId } from '../../stores/annotations';
 import { useViewerStore, type ActiveTool } from '../../stores/viewer';
 import { ImageToolControls } from './ImageToolControls';
+
+/** WS3 — the region tools, their icon/mnemonic and a one-sentence tooltip (honest-copy §4.4). */
+const REGION_TOOL_DEFS: { id: PremiumFeature; label: string; icon: string; key: string; tooltip: string }[] = [
+  {
+    id: 'blur',
+    label: 'Blur',
+    icon: '🌫️',
+    key: 'B',
+    tooltip: 'Blur softens a region on the page — the underlying content is not removed.',
+  },
+  {
+    id: 'redaction',
+    label: 'Redaction',
+    icon: '⬛',
+    key: 'X',
+    tooltip: 'Redaction permanently removes this region’s content when you export.',
+  },
+];
+
+const REGION_HINTS: Record<PremiumFeature, string> = {
+  blur: 'Blur is cosmetic — not secure redaction',
+  redaction: 'Redaction is permanent and applied on export',
+};
 
 export const TOOL_DEFS: { id: ToolId; label: string; icon: string; key: string }[] = [
   { id: 'pen', label: 'Pen', icon: '✏️', key: 'P' },
@@ -27,11 +50,20 @@ export interface AnnotateToolbarProps {
   /** `null` while entitlements are loading — everything enabled optimistically (server re-checks). */
   allowedTools: ToolId[] | null;
   onLockedTool(tool: ToolId): void;
+  /** `null` while entitlements are loading (WS3 §4.4 — same optimistic-until-loaded convention). */
+  premiumFeatures: PremiumFeature[] | null;
+  onLockedFeature(feature: PremiumFeature): void;
   /** Called when the signature tool is picked and no pending signature exists (opens the dialog). */
   onSignatureTool(): void;
 }
 
-export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }: AnnotateToolbarProps): JSX.Element {
+export function AnnotateToolbar({
+  allowedTools,
+  onLockedTool,
+  premiumFeatures,
+  onLockedFeature,
+  onSignatureTool,
+}: AnnotateToolbarProps): JSX.Element {
   const activeTool = useViewerStore((s) => s.activeTool);
   const setActiveTool = useViewerStore((s) => s.setActiveTool);
   const eraserRadiusPx = useViewerStore((s) => s.eraserRadiusPx);
@@ -52,6 +84,8 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
   const pageAnnotations = annotations.filter((a) => a.page === currentPage);
 
   const isLocked = (tool: ToolId): boolean => allowedTools !== null && !allowedTools.includes(tool);
+  const isLockedFeature = (feature: PremiumFeature): boolean =>
+    premiumFeatures !== null && !premiumFeatures.includes(feature);
 
   const pickTool = (tool: ToolId): void => {
     if (isLocked(tool)) {
@@ -65,6 +99,14 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
     setActiveTool(tool);
   };
 
+  const pickFeatureTool = (feature: PremiumFeature): void => {
+    if (isLockedFeature(feature)) {
+      onLockedFeature(feature);
+      return;
+    }
+    setActiveTool(feature);
+  };
+
   const clearPage = (): void => {
     if (pageAnnotations.length === 0) return;
     if (pageAnnotations.length > 20 && !window.confirm(`Remove all ${pageAnnotations.length} annotations on page ${currentPage + 1}?`)) {
@@ -74,20 +116,30 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
   };
 
   const styleTool: StyleToolId | null =
-    activeTool !== 'select' && activeTool !== 'eraser' && activeTool !== 'image' ? activeTool : null;
+    activeTool !== 'select' && activeTool !== 'eraser' && activeTool !== 'image' && activeTool !== 'blur' && activeTool !== 'redaction'
+      ? activeTool
+      : null;
   const style = styleTool ? toolStyles[styleTool] : null;
 
-  const toolButton = (id: ActiveTool, label: string, icon: string, keyHint: string, locked = false): JSX.Element => (
+  const toolButton = (
+    id: ActiveTool,
+    label: string,
+    icon: string,
+    keyHint: string,
+    locked = false,
+    tooltip?: string,
+  ): JSX.Element => (
     <button
       key={id}
       type="button"
       className={`tool-btn${activeTool === id ? ' tool-btn-active' : ''}${locked ? ' tool-btn-locked' : ''}`}
       aria-pressed={activeTool === id}
       aria-label={`${label}${locked ? ' (premium)' : ''}`}
-      title={`${label} (${keyHint})${locked ? ' — Premium plan required' : ''}`}
+      title={`${tooltip ?? `${label} (${keyHint})`}${locked ? ' — Premium plan required' : ''}`}
       onClick={() => {
         // 'highlight'/'image' are web-only modes (not payload ToolIds) — never gated, set directly.
         if (id === 'select' || id === 'eraser' || id === 'highlight' || id === 'image') setActiveTool(id);
+        else if (id === 'blur' || id === 'redaction') pickFeatureTool(id);
         else pickTool(id);
       }}
       data-testid={`tool-${id}`}
@@ -113,6 +165,14 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
       ))}
       {toolButton('eraser', 'Eraser', '⌫', 'E')}
       {toolButton('image', 'Insert image', '🖼', 'I')}
+
+      <span className="toolbar-sep" aria-hidden="true" />
+
+      <span className="navbar-group" role="group" aria-label="Regions">
+        {REGION_TOOL_DEFS.map((r) =>
+          toolButton(r.id, r.label, r.icon, r.key, isLockedFeature(r.id), r.tooltip),
+        )}
+      </span>
 
       <span className="toolbar-sep" aria-hidden="true" />
 
@@ -198,6 +258,12 @@ export function AnnotateToolbar({ allowedTools, onLockedTool, onSignatureTool }:
       )}
 
       {activeTool === 'image' && <ImageToolControls />}
+
+      {(activeTool === 'blur' || activeTool === 'redaction') && (
+        <span className="toolbar-field muted" role="status" data-testid="region-tool-hint">
+          {REGION_HINTS[activeTool]}
+        </span>
+      )}
 
       <span className="navbar-spacer" />
 

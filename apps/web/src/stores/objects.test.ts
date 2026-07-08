@@ -60,4 +60,32 @@ describe('objects store', () => {
     expect(useObjectsStore.getState().objects.map((o) => o.id)).toEqual(['b']);
     expect(useObjectsStore.getState().canUndo()).toBe(false);
   });
+
+  it('round-trips a blur region radiusPt patch through update/undo', () => {
+    const blur: DocObject = { id: 'r1', type: 'blur', page: 0, bounds: { x: 0, y: 0, width: 20, height: 20 }, radiusPt: 8 };
+    const s = useObjectsStore.getState();
+    s.add(blur);
+    s.update('r1', { radiusPt: 16 });
+    const updated = useObjectsStore.getState().objects[0];
+    expect(updated.type).toBe('blur');
+    if (updated.type === 'blur') expect(updated.radiusPt).toBe(16);
+
+    useObjectsStore.getState().undo();
+    const reverted = useObjectsStore.getState().objects[0];
+    expect(reverted.type).toBe('blur');
+    if (reverted.type === 'blur') expect(reverted.radiusPt).toBe(8);
+  });
+
+  it('round-trips a redaction fill/label patch through update', () => {
+    const redaction: DocObject = { id: 'r2', type: 'redaction', page: 0, bounds: { x: 0, y: 0, width: 20, height: 20 }, fill: '#000000' };
+    const s = useObjectsStore.getState();
+    s.add(redaction);
+    s.update('r2', { fill: '#ff0000', label: 'Exempt (b)(4)' });
+    const updated = useObjectsStore.getState().objects[0];
+    expect(updated.type).toBe('redaction');
+    if (updated.type === 'redaction') {
+      expect(updated.fill).toBe('#ff0000');
+      expect(updated.label).toBe('Exempt (b)(4)');
+    }
+  });
 });

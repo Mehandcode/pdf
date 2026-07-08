@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
+import type { PremiumFeature } from '@pdfsuite/shared';
 import { useViewerStore } from '../../stores/viewer';
 import { useAnnotationsStore } from '../../stores/annotations';
-import { AnnotateToolbar } from './AnnotateToolbar';
+import { AnnotateToolbar, type AnnotateToolbarProps } from './AnnotateToolbar';
 
 afterEach(() => {
   cleanup();
@@ -10,8 +11,17 @@ afterEach(() => {
   useAnnotationsStore.getState().reset();
 });
 
-function renderToolbar(): void {
-  render(<AnnotateToolbar allowedTools={null} onLockedTool={vi.fn()} onSignatureTool={vi.fn()} />);
+function renderToolbar(overrides: Partial<AnnotateToolbarProps> = {}): void {
+  render(
+    <AnnotateToolbar
+      allowedTools={null}
+      onLockedTool={vi.fn()}
+      premiumFeatures={null}
+      onLockedFeature={vi.fn()}
+      onSignatureTool={vi.fn()}
+      {...overrides}
+    />,
+  );
 }
 
 describe('AnnotateToolbar Highlight tool', () => {
@@ -42,5 +52,59 @@ describe('AnnotateToolbar Highlight tool', () => {
     renderToolbar();
     expect(screen.getByTestId('undo').className).toContain('btn-major');
     expect(screen.getByTestId('redo').className).toContain('btn-major');
+  });
+});
+
+describe('AnnotateToolbar Regions (blur/redaction, WS3)', () => {
+  it('renders Blur and Redaction buttons unlocked when premiumFeatures is null (loading, optimistic)', () => {
+    renderToolbar({ premiumFeatures: null });
+    expect(screen.getByTestId('tool-blur').className).not.toContain('tool-btn-locked');
+    expect(screen.getByTestId('tool-redaction').className).not.toContain('tool-btn-locked');
+  });
+
+  it('shows both region tools locked on the free plan (premiumFeatures: [])', () => {
+    renderToolbar({ premiumFeatures: [] });
+    expect(screen.getByTestId('tool-blur').className).toContain('tool-btn-locked');
+    expect(screen.getByTestId('tool-redaction').className).toContain('tool-btn-locked');
+  });
+
+  it('shows both region tools unlocked on premium (premiumFeatures: [blur, redaction])', () => {
+    renderToolbar({ premiumFeatures: ['blur', 'redaction'] });
+    expect(screen.getByTestId('tool-blur').className).not.toContain('tool-btn-locked');
+    expect(screen.getByTestId('tool-redaction').className).not.toContain('tool-btn-locked');
+  });
+
+  it('calls onLockedFeature instead of activating the tool when locked', () => {
+    const onLockedFeature = vi.fn();
+    renderToolbar({ premiumFeatures: [], onLockedFeature });
+    screen.getByTestId('tool-blur').click();
+    expect(onLockedFeature).toHaveBeenCalledWith('blur');
+    expect(useViewerStore.getState().activeTool).not.toBe('blur');
+  });
+
+  it('activates the tool directly (no upsell) when the feature is entitled', () => {
+    const onLockedFeature = vi.fn();
+    renderToolbar({ premiumFeatures: ['blur', 'redaction'] satisfies PremiumFeature[], onLockedFeature });
+    screen.getByTestId('tool-redaction').click();
+    expect(onLockedFeature).not.toHaveBeenCalled();
+    expect(useViewerStore.getState().activeTool).toBe('redaction');
+  });
+
+  it('shows a persistent hint while blur is active, distinct from redaction', () => {
+    useViewerStore.getState().setActiveTool('blur');
+    renderToolbar({ premiumFeatures: ['blur', 'redaction'] });
+    expect(screen.getByTestId('region-tool-hint').textContent).toBe('Blur is cosmetic — not secure redaction');
+  });
+
+  it('shows a persistent hint while redaction is active', () => {
+    useViewerStore.getState().setActiveTool('redaction');
+    renderToolbar({ premiumFeatures: ['blur', 'redaction'] });
+    expect(screen.getByTestId('region-tool-hint').textContent).toBe('Redaction is permanent and applied on export');
+  });
+
+  it('shows no region hint when a different tool is active', () => {
+    useViewerStore.getState().setActiveTool('pen');
+    renderToolbar({ premiumFeatures: ['blur', 'redaction'] });
+    expect(screen.queryByTestId('region-tool-hint')).toBeNull();
   });
 });

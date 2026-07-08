@@ -23,7 +23,9 @@ export const MAX_ZOOM = 8;
 // 'highlight' (WS1 S3) is a WEB-ONLY tool id — it never reaches the payload; it commits as a
 // canonical filled, border-less rect. See features/annotate/commit.ts (single exit point).
 // 'image' (WS2) is the web-only insert/edit-image mode owned by ObjectLayer.
-export type ActiveTool = ToolId | 'select' | 'eraser' | 'highlight' | 'image';
+// 'blur'/'redaction' (WS3) are the region-tool modes — also owned by ObjectLayer, gated by
+// entitlements.limits.premiumFeatures rather than allowedTools (they aren't ToolIds either).
+export type ActiveTool = ToolId | 'select' | 'eraser' | 'highlight' | 'image' | 'blur' | 'redaction';
 
 export interface ScrollRequest {
   page: number;

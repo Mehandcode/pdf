@@ -97,7 +97,9 @@ export const VirtualizedPageList = forwardRef<PageListHandle, VirtualizedPageLis
   const [containerSize, setContainerSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const markupActive = TEXT_MARKUP_TOOLS.has(activeTool);
-  const imageMode = activeTool === 'image';
+  // WS3 — ObjectLayer owns pointer events for all object-model tools (insert-image + the blur/
+  // redaction region tools), not just Insert Image.
+  const objectMode = activeTool === 'image' || activeTool === 'blur' || activeTool === 'redaction';
   const estimate = useMemo(() => estimatePageSize(sizes), [sizes]);
 
   const sizeOf = useCallback(
@@ -411,7 +413,7 @@ export const VirtualizedPageList = forwardRef<PageListHandle, VirtualizedPageLis
           register={registerShell}
           unregister={unregisterShell}
           markupActive={markupActive}
-          imageMode={imageMode}
+          objectMode={objectMode}
         />,
       );
     }
@@ -449,7 +451,7 @@ interface PageShellProps {
   register(index: number, handle: ShellHandle): void;
   unregister(index: number): void;
   markupActive: boolean;
-  imageMode: boolean;
+  objectMode: boolean;
 }
 
 function PageShell({
@@ -463,7 +465,7 @@ function PageShell({
   register,
   unregister,
   markupActive,
-  imageMode,
+  objectMode,
 }: PageShellProps): JSX.Element {
   const elRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<PageCanvasHandle | null>(null);
@@ -554,7 +556,7 @@ function PageShell({
         viewport={viewport ? asViewportLike(viewport) : null}
         cssWidth={cssW}
         cssHeight={cssH}
-        interactive={imageMode}
+        interactive={objectMode}
       />
       <AnnotationLayer
         pageIndex={index}
@@ -562,7 +564,7 @@ function PageShell({
         viewport={viewport ? asViewportLike(viewport) : null}
         cssWidth={cssW}
         cssHeight={cssH}
-        interactive={!markupActive && !imageMode}
+        interactive={!markupActive && !objectMode}
       />
     </div>
   );

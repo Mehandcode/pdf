@@ -9,12 +9,20 @@ import { useProjectStore } from './project';
 
 const SNAPSHOT_CAP = 100;
 
-/** The geometry fields an object edit can change (shared by all variants). */
+/**
+ * Fields an object edit can change, additively across all DocObject variants (each patch field
+ * only applies to the variants that declare it — e.g. `radiusPt` is blur-only, `fill`/`label` are
+ * redaction-only — but `update` doesn't discriminate by `type` before merging, matching the schema's
+ * additive-union design; §WS3).
+ */
 export interface ObjectPatch {
   bounds?: RectPts;
   rotation?: number;
   opacity?: number;
   processedAssetId?: string;
+  radiusPt?: number;
+  fill?: string;
+  label?: string;
 }
 
 interface ObjectsState {
