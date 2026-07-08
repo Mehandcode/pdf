@@ -5,7 +5,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { PageSize, ViewportLike } from '@pdfsuite/pdf-engine';
 import { cornerHandlesPdf, resizeBounds, toPdfPoint, topmostObjectAt, translateBounds, type HandleId } from '@pdfsuite/pdf-engine';
-import type { DocObject, Pt, RectPts } from '@pdfsuite/shared';
+import type { DocObject, ImageObject, Pt, RectPts } from '@pdfsuite/shared';
 import { projectsApi } from '../../api/client';
 import { useObjectsStore } from '../../stores/objects';
 import { useProjectStore } from '../../stores/project';
@@ -43,7 +43,7 @@ export function ObjectLayer({ pageIndex, pageSize, viewport, cssWidth, cssHeight
   // Live drag/resize preview for the object being edited (bounds in PDF points).
   const [preview, setPreview] = useState<{ id: string; bounds: RectPts } | null>(null);
 
-  const pageObjects = objects.filter((o) => o.page === pageIndex && o.type === 'image');
+  const pageObjects = objects.filter((o): o is ImageObject => o.page === pageIndex && o.type === 'image');
 
   const vpPoint = useCallback((clientX: number, clientY: number): Pt => {
     const rect = wrapperRef.current?.getBoundingClientRect();

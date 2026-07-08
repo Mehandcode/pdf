@@ -93,8 +93,10 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
         for (const assetId of needed) {
           const buf = await projectsApi.getAssetContent(dto.id, assetId);
           const mime =
-            objects.find((o) => o.type === 'image' && (o.processedAssetId ?? o.asset.assetId) === assetId)?.asset.mime ??
-            'image/png';
+            objects.find(
+              (o): o is Extract<typeof o, { type: 'image' }> =>
+                o.type === 'image' && (o.processedAssetId ?? o.asset.assetId) === assetId,
+            )?.asset.mime ?? 'image/png';
           assetBytes.set(assetId, { bytes: new Uint8Array(buf), mime });
         }
         blob = await exportPdf({
