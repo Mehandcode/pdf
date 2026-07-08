@@ -57,7 +57,8 @@ export const SaveProjectRequestSchema = ProjectPayloadSchema.extend({
 export type SaveProjectRequest = z.infer<typeof SaveProjectRequestSchema>;
 
 export const ConsumeRequestSchema = z.object({
-  metric: z.enum(['export', 'comparison']),
+  metric: z.enum(['export', 'comparison', 'compress', 'ocr']),
+  count: z.number().int().min(1).max(500).default(1),
 });
 export type ConsumeRequest = z.infer<typeof ConsumeRequestSchema>;
 

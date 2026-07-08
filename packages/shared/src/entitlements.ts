@@ -5,6 +5,10 @@ import { ToolIdSchema, type ToolId } from './annotations';
 export const PlanIdSchema = z.enum(['free', 'premium']);
 export type PlanId = z.infer<typeof PlanIdSchema>;
 
+// WS3 — premium-gated object features (blur/redaction, §4.1). Additive to the tool-gating model.
+export const PremiumFeatureSchema = z.enum(['blur', 'redaction']);
+export type PremiumFeature = z.infer<typeof PremiumFeatureSchema>;
+
 export interface PlanLimits {
   /** per uploaded document */
   maxPdfBytes: number;
@@ -16,11 +20,17 @@ export interface PlanLimits {
   exportsPerMonth: number;
   /** -1 = unlimited */
   comparisonsPerMonth: number;
+  /** -1 = unlimited */
+  compressionsPerMonth: number;
+  /** -1 = unlimited */
+  ocrPagesPerMonth: number;
   maxAnnotationsPerProject: number;
   /** JSON payload */
   maxSavePayloadBytes: number;
   allowedTools: ToolId[];
   autosave: boolean;
+  /** Which object-model premium features (blur/redaction) this plan may save. */
+  premiumFeatures: PremiumFeature[];
 }
 
 // §7.1 Limits table (CANONICAL). -1 = unlimited. Metered windows are UTC calendar months.
@@ -31,10 +41,13 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
     maxProjects: 3,
     exportsPerMonth: 5,
     comparisonsPerMonth: 3,
+    compressionsPerMonth: 3,
+    ocrPagesPerMonth: 10,
     maxAnnotationsPerProject: 500,
     maxSavePayloadBytes: 2 * 1024 * 1024, // 2 MB
     allowedTools: ['pen', 'highlighter', 'rect', 'comment', 'line'],
     autosave: false,
+    premiumFeatures: [],
   },
   premium: {
     maxPdfBytes: 104_857_600, // 100 MB
@@ -42,6 +55,8 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
     maxProjects: 500,
     exportsPerMonth: -1,
     comparisonsPerMonth: -1,
+    compressionsPerMonth: -1,
+    ocrPagesPerMonth: -1,
     maxAnnotationsPerProject: 10_000,
     maxSavePayloadBytes: 5 * 1024 * 1024, // 5 MB
     allowedTools: [
@@ -57,6 +72,7 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
       'signature',
     ],
     autosave: true,
+    premiumFeatures: ['blur', 'redaction'],
   },
 };
 
@@ -79,6 +95,17 @@ export const TOOL_PLAN_MAP: Record<ToolId, PlanId[]> = ToolIdSchema.options.redu
   {} as Record<ToolId, PlanId[]>,
 );
 
+/** Which plans grant a given premium object-model feature. Derived from PLAN_LIMITS.premiumFeatures. */
+export const FEATURE_PLAN_MAP: Record<PremiumFeature, PlanId[]> = PremiumFeatureSchema.options.reduce(
+  (acc, feature) => {
+    acc[feature] = (Object.keys(PLAN_LIMITS) as PlanId[]).filter((plan) =>
+      PLAN_LIMITS[plan].premiumFeatures.includes(feature),
+    );
+    return acc;
+  },
+  {} as Record<PremiumFeature, PlanId[]>,
+);
+
 export const EntitlementsDTOSchema = z.object({
   plan: PlanIdSchema,
   status: z.string(), // billing status for display
@@ -90,15 +117,20 @@ export const EntitlementsDTOSchema = z.object({
     maxProjects: z.number(),
     exportsPerMonth: z.number(), // -1 = unlimited
     comparisonsPerMonth: z.number(), // -1 = unlimited
+    compressionsPerMonth: z.number(), // -1 = unlimited
+    ocrPagesPerMonth: z.number(), // -1 = unlimited
     maxAnnotationsPerProject: z.number(),
     maxSavePayloadBytes: z.number(),
     allowedTools: z.array(ToolIdSchema),
     autosave: z.boolean(),
+    premiumFeatures: z.array(PremiumFeatureSchema),
   }),
   usage: z.object({
     projects: z.number(),
     exportsThisPeriod: z.number(),
     comparisonsThisPeriod: z.number(),
+    compressionsThisPeriod: z.number(),
+    ocrPagesThisPeriod: z.number(),
   }),
 });
 export type EntitlementsDTO = z.infer<typeof EntitlementsDTOSchema>;

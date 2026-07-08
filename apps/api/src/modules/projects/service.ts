@@ -28,6 +28,7 @@ import {
   checkObjectsValid,
   checkPageRefsValid,
   checkPdfByteSize,
+  checkPremiumFeatures,
   checkProjectCount,
   checkSavePayloadBytes,
   checkTotalPages,
@@ -153,6 +154,7 @@ function validatePayloadAgainstLimits(
   checkAnnotationPageBinding(payload.annotations, payload.pages.length);
   checkPageRefsValid(payload.pages, documentPageCounts);
   checkObjectsValid(payload.objects, payload.pages.length, assetIds);
+  checkPremiumFeatures(payload.objects, limits);
 }
 
 function toAssetRefDTO(row: typeof projectAssets.$inferSelect): AssetRefDTO {

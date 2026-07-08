@@ -242,7 +242,7 @@ export const usageCounters = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.userId, t.metric, t.periodStart] }),
-    check('usage_counters_metric_check', sql`${t.metric} IN ('export','comparison')`),
+    check('usage_counters_metric_check', sql`${t.metric} IN ('export','comparison','compress','ocr')`),
     check('usage_counters_count_check', sql`${t.count} >= 0`),
   ],
 );

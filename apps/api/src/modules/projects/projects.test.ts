@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PLAN_LIMITS } from '@pdfsuite/shared';
 import type { ProjectPayload } from '@pdfsuite/shared';
+import { billingAccounts } from '../../db/schema';
 import {
   authedRequest,
   buildMultipart,
@@ -43,6 +45,14 @@ async function createProjectWithPages(t: TestApp, session: { sid: string; csrf: 
       headers: { 'content-type': contentType },
     }),
   );
+}
+
+/** Directly flips a test user's billing row to an active premium plan (no Stripe round-trip needed). */
+async function promoteToPremium(t: TestApp, userId: string): Promise<void> {
+  await t.dbHandle.db
+    .update(billingAccounts)
+    .set({ plan: 'premium', status: 'active', currentPeriodEnd: null })
+    .where(eq(billingAccounts.userId, userId));
 }
 
 const PNG_1x1_B64 =
@@ -464,6 +474,79 @@ describe('projects', () => {
     const { session } = await registerTestUser(t.app);
     const created = await createProjectWithPages(t, session, 1);
     expect(created.json().objects).toEqual([]);
+  });
+
+  it('rejects saving a redaction object on the free plan with 402 PLAN_REQUIRED', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+
+    const redaction = {
+      id: randomUUID(),
+      type: 'redaction',
+      page: 0,
+      bounds: { x: 10, y: 10, width: 50, height: 40 },
+      fill: '#000000',
+    };
+
+    const save = await t.app.inject(
+      authedRequest(session, {
+        method: 'PUT',
+        url: `/api/projects/${dto.id}`,
+        payload: { ...dto, objects: [redaction], baseUpdatedAt: dto.updatedAt },
+      }),
+    );
+    expect(save.statusCode).toBe(402);
+    expect(save.json().error.code).toBe('PLAN_REQUIRED');
+  });
+
+  it('rejects saving a blur object on the free plan with 402 PLAN_REQUIRED', async () => {
+    const { session } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+
+    const blur = {
+      id: randomUUID(),
+      type: 'blur',
+      page: 0,
+      bounds: { x: 10, y: 10, width: 50, height: 40 },
+      radiusPt: 8,
+    };
+
+    const save = await t.app.inject(
+      authedRequest(session, {
+        method: 'PUT',
+        url: `/api/projects/${dto.id}`,
+        payload: { ...dto, objects: [blur], baseUpdatedAt: dto.updatedAt },
+      }),
+    );
+    expect(save.statusCode).toBe(402);
+    expect(save.json().error.code).toBe('PLAN_REQUIRED');
+  });
+
+  it('allows saving a redaction object on the premium plan', async () => {
+    const { session, userId } = await registerTestUser(t.app);
+    const created = await createProjectWithPages(t, session, 1);
+    const dto = created.json();
+    await promoteToPremium(t, userId);
+
+    const redaction = {
+      id: randomUUID(),
+      type: 'redaction',
+      page: 0,
+      bounds: { x: 10, y: 10, width: 50, height: 40 },
+      fill: '#000000',
+    };
+
+    const save = await t.app.inject(
+      authedRequest(session, {
+        method: 'PUT',
+        url: `/api/projects/${dto.id}`,
+        payload: { ...dto, objects: [redaction], baseUpdatedAt: dto.updatedAt },
+      }),
+    );
+    expect(save.statusCode).toBe(200);
+    expect(save.json().objects).toHaveLength(1);
   });
 
   it('creates a project from an uploaded image (1-page image document, served as image/png)', async () => {

@@ -66,6 +66,8 @@ export async function resolveEntitlements(db: Db, userId: string): Promise<Entit
 
   const exportsThisPeriod = usageRows.find((r) => r.metric === 'export')?.count ?? 0;
   const comparisonsThisPeriod = usageRows.find((r) => r.metric === 'comparison')?.count ?? 0;
+  const compressionsThisPeriod = usageRows.find((r) => r.metric === 'compress')?.count ?? 0;
+  const ocrPagesThisPeriod = usageRows.find((r) => r.metric === 'ocr')?.count ?? 0;
 
   const dto: EntitlementsDTO = {
     plan,
@@ -78,65 +80,101 @@ export async function resolveEntitlements(db: Db, userId: string): Promise<Entit
       maxProjects: limits.maxProjects,
       exportsPerMonth: limits.exportsPerMonth,
       comparisonsPerMonth: limits.comparisonsPerMonth,
+      compressionsPerMonth: limits.compressionsPerMonth,
+      ocrPagesPerMonth: limits.ocrPagesPerMonth,
       maxAnnotationsPerProject: limits.maxAnnotationsPerProject,
       maxSavePayloadBytes: limits.maxSavePayloadBytes,
       allowedTools: limits.allowedTools,
       autosave: limits.autosave,
+      premiumFeatures: limits.premiumFeatures,
     },
     usage: {
       projects: projectCount,
       exportsThisPeriod,
       comparisonsThisPeriod,
+      compressionsThisPeriod,
+      ocrPagesThisPeriod,
     },
   };
 
   return EntitlementsDTOSchema.parse(dto);
 }
 
-export type ConsumeMetric = 'export' | 'comparison';
+export type ConsumeMetric = 'export' | 'comparison' | 'compress' | 'ocr';
+
+const METRIC_LIMIT_FIELD: Record<
+  ConsumeMetric,
+  'exportsPerMonth' | 'comparisonsPerMonth' | 'compressionsPerMonth' | 'ocrPagesPerMonth'
+> = {
+  export: 'exportsPerMonth',
+  comparison: 'comparisonsPerMonth',
+  compress: 'compressionsPerMonth',
+  ocr: 'ocrPagesPerMonth',
+};
 
 /**
- * Atomically increments the usage counter for `metric` in the current UTC period, honoring
- * the plan's monthly cap (§4.2 increment pattern). Throws LIMIT_EXCEEDED (403) if the cap is
- * already reached. Returns the remaining allowance (-1 = unlimited).
+ * Atomically increments the usage counter for `metric` in the current UTC period BY `count`,
+ * honoring the plan's monthly cap (§4.2 increment pattern). Throws LIMIT_EXCEEDED (403) if the
+ * increment would push the counter past the cap — including on the very first call for a
+ * user/metric/period (an idempotent zero-row seed makes every increment go through the same
+ * conditional UPDATE, so a single oversized `count` can't slip in before any row exists).
+ * Returns the remaining allowance (-1 = unlimited).
  */
-export async function consume(db: Db, userId: string, metric: ConsumeMetric): Promise<number> {
+export async function consume(
+  db: Db,
+  userId: string,
+  metric: ConsumeMetric,
+  count = 1,
+): Promise<number> {
   const billing = await loadBillingRow(db, userId);
   const plan = effectivePlan(billing);
-  const limit =
-    metric === 'export' ? PLAN_LIMITS[plan].exportsPerMonth : PLAN_LIMITS[plan].comparisonsPerMonth;
+  const limit = PLAN_LIMITS[plan][METRIC_LIMIT_FIELD[metric]];
   const periodStart = currentPeriodStartUTC();
 
   if (limit === -1) {
     await db
       .insert(usageCounters)
-      .values({ userId, metric, periodStart, count: 1 })
+      .values({ userId, metric, periodStart, count })
       .onConflictDoUpdate({
         target: [usageCounters.userId, usageCounters.metric, usageCounters.periodStart],
-        set: { count: sql`${usageCounters.count} + 1` },
+        set: { count: sql`${usageCounters.count} + ${count}` },
       });
     return -1;
   }
 
-  const rows = await db
-    .insert(usageCounters)
-    .values({ userId, metric, periodStart, count: 1 })
-    .onConflictDoUpdate({
-      target: [usageCounters.userId, usageCounters.metric, usageCounters.periodStart],
-      set: { count: sql`${usageCounters.count} + 1` },
-      setWhere: sql`${usageCounters.count} < ${limit}`,
-    })
-    .returning({ count: usageCounters.count });
+  return db.transaction(async (tx) => {
+    // Idempotent zero-row seed: guarantees a row exists before the conditional UPDATE below, so
+    // the cap check always runs (a first-ever insert with no seed would bypass it entirely).
+    await tx
+      .insert(usageCounters)
+      .values({ userId, metric, periodStart, count: 0 })
+      .onConflictDoNothing({
+        target: [usageCounters.userId, usageCounters.metric, usageCounters.periodStart],
+      });
 
-  if (rows.length === 0) {
-    throw new ApiError('LIMIT_EXCEEDED', `Monthly ${metric} limit reached.`, {
-      limit,
-      used: limit,
-      resetsAt: nextPeriodStartUTC(),
-    });
-  }
+    const rows = await tx
+      .update(usageCounters)
+      .set({ count: sql`${usageCounters.count} + ${count}` })
+      .where(
+        and(
+          eq(usageCounters.userId, userId),
+          eq(usageCounters.metric, metric),
+          eq(usageCounters.periodStart, periodStart),
+          sql`${usageCounters.count} + ${count} <= ${limit}`,
+        ),
+      )
+      .returning({ count: usageCounters.count });
 
-  return limit - rows[0].count;
+    if (rows.length === 0) {
+      throw new ApiError('LIMIT_EXCEEDED', `Monthly ${metric} limit reached.`, {
+        limit,
+        used: limit,
+        resetsAt: nextPeriodStartUTC(),
+      });
+    }
+
+    return limit - rows[0].count;
+  });
 }
 
 function nextPeriodStartUTC(now: Date = new Date()): string {

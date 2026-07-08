@@ -215,6 +215,20 @@ export function checkAssetCount(currentCount: number): void {
 }
 
 /**
+ * WS3 §4.1 — reject a save whose objects[] uses a premium-gated feature (blur/redaction) the
+ * user's plan doesn't grant. The server is the enforcement point; client gating is cosmetic.
+ */
+export function checkPremiumFeatures(objects: DocObject[], limits: PlanLimits): void {
+  for (const o of objects) {
+    if ((o.type === 'blur' || o.type === 'redaction') && !limits.premiumFeatures.includes(o.type)) {
+      throw new ApiError('PLAN_REQUIRED', `The "${o.type}" feature requires a premium plan.`, {
+        feature: o.type,
+      });
+    }
+  }
+}
+
+/**
  * §4.6 binding rule for page objects: every object.page must index into pages[], and every image
  * object's asset (and processed derivative) must reference an asset linked to this project.
  */
