@@ -1,0 +1,321 @@
+// exportPdf.redaction.test.ts (WS3) — ★ the redaction-safety test: THE load-bearing legal guarantee
+// of the whole editor-expansion. A fake, deterministic rasterizer is injected (per
+// 03-editor-expansion.md §2 resolved-decision #3): the guarantees under test (no text items, no
+// /Font, exactly one image XObject, source bytes gone) are properties of the PAGE SWAP, not of
+// pixel fidelity, so a fake bitmap proves them honestly — real-pixel rendering is Playwright e2e
+// territory.
+import { describe, expect, it } from 'vitest';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { fileURLToPath } from 'node:url';
+import { PDFDict, PDFDocument, PDFName, rgb } from 'pdf-lib';
+import type { DocObject, PageRef } from '@pdfsuite/shared';
+import type { DocumentRegistry, DocumentSource } from './docSource';
+import type { PageRasterizer } from './exportPdf';
+import { exportPdf } from './exportPdf';
+
+// pdfjs-dist's legacy (Node-safe) build needs an explicit standard-fonts path or it warns loudly on
+// every parse; this resolves it relative to the installed package regardless of pnpm hoisting.
+const STANDARD_FONT_DATA_URL = fileURLToPath(new URL('../../../node_modules/pdfjs-dist/standard_fonts/', import.meta.url));
+
+const DOC_A = '11111111-1111-4111-8111-111111111111';
+
+let idCounter = 0;
+function makeId(): string {
+  idCounter += 1;
+  return `bbbbbbbb-bbbb-4bbb-8bbb-${idCounter.toString().padStart(12, '0')}`;
+}
+
+function makeRegistry(bytesByDoc: Record<string, Uint8Array>): DocumentRegistry {
+  const sources = new Map<string, DocumentSource>(
+    Object.entries(bytesByDoc).map(([documentId, bytes]) => [
+      documentId,
+      { documentId, role: 'primary' as const, bytes, pdfjs: undefined as never },
+    ]),
+  );
+  return {
+    get(documentId: string): DocumentSource {
+      const s = sources.get(documentId);
+      if (!s) throw new Error(`unknown document ${documentId}`);
+      return s;
+    },
+    list: () => Array.from(sources.values()),
+  };
+}
+
+/** Deterministic synthetic rasterizer: reads only page geometry from the real bytes (via pdf-lib),
+ * then fabricates a blank white bitmap sized from the requested dpi. It never actually rasterizes
+ * pixel content — proving the safety properties under test don't depend on pixel fidelity. */
+const fakeRasterize: PageRasterizer = async (pdfBytes, pageIndex, dpi) => {
+  const doc = await PDFDocument.load(pdfBytes);
+  const page = doc.getPage(pageIndex);
+  const { width, height } = page.getSize();
+  const scale = dpi / 72;
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  const data = new Uint8ClampedArray(w * h * 4).fill(255);
+  return { img: { width: w, height: h, data }, widthPt: width, heightPt: height };
+};
+
+async function makeSourcePdfWithText(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const p0 = doc.addPage([300, 400]);
+  const font = await doc.embedFont('Helvetica');
+  p0.drawText('PRIVILEGED-4213', { x: 20, y: 300, size: 14, font, color: rgb(0, 0, 0) });
+  const p1 = doc.addPage([300, 400]);
+  p1.drawText('CONTROL-TEXT-OK', { x: 20, y: 300, size: 14, font, color: rgb(0, 0, 0) });
+  return doc.save();
+}
+
+async function getPdfjsDoc(bytes: Uint8Array) {
+  const task = getDocument({ data: bytes.slice(), standardFontDataUrl: STANDARD_FONT_DATA_URL });
+  return task.promise;
+}
+
+async function blobToBytes(blob: Blob): Promise<Uint8Array> {
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+describe('exportPdf — redaction bake (★ safety test)', () => {
+  it('flattens the redacted page (no text, no /Font, one image XObject) and leaves the control page intact', async () => {
+    const bytesA = await makeSourcePdfWithText();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [
+      { id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 },
+      { id: 'p1', documentId: DOC_A, sourcePageIndex: 1, rotation: 0 },
+    ];
+    const objects: DocObject[] = [
+      { id: makeId(), type: 'redaction', page: 0, bounds: { x: 15, y: 295, width: 160, height: 24 }, fill: '#000000' },
+    ];
+
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, docMetadata: {}, rasterize: fakeRasterize });
+    const bytes = await blobToBytes(blob);
+
+    // (a) redacted page yields zero text items via pdf.js getTextContent().
+    const pdfjsDoc = await getPdfjsDoc(bytes);
+    const redactedPage = await pdfjsDoc.getPage(1);
+    const redactedContent = await redactedPage.getTextContent();
+    expect(redactedContent.items.length).toBe(0);
+
+    // (d) the un-redacted control page still returns its text.
+    const controlPage = await pdfjsDoc.getPage(2);
+    const controlContent = await controlPage.getTextContent();
+    const controlStrings = controlContent.items.map((i) => ('str' in i ? i.str : '')).join('');
+    expect(controlStrings).toContain('CONTROL-TEXT-OK');
+    await pdfjsDoc.destroy();
+
+    // (b) the literal ASCII source text does not appear anywhere in the exported bytes.
+    const asLatin1 = Buffer.from(bytes).toString('latin1');
+    expect(asLatin1).not.toContain('PRIVILEGED-4213');
+
+    // (c) redacted page dict: no /Font resource, exactly one image XObject.
+    // (pdf-lib's own save-time `normalize()` unconditionally adds an empty /Font container dict to
+    // EVERY page regardless of content — so "no font resource" means zero keys in that dict, not
+    // that the /Font key itself is absent; the control page below shows the contrast: an actual
+    // embedded font entry.)
+    const out = await PDFDocument.load(bytes);
+    const redactedDict = out.getPage(0).node;
+    const resources = redactedDict.Resources();
+    expect(resources?.lookup(PDFName.of('Font'), PDFDict).keys().length).toBe(0);
+    const xobjects = resources?.lookup(PDFName.of('XObject'), PDFDict);
+    expect(xobjects).toBeDefined();
+    expect(xobjects!.keys().length).toBe(1);
+    // pdf-lib's normalize() always materializes an (empty, here) Annots array at save time.
+    expect(redactedDict.Annots()?.size() ?? 0).toBe(0);
+
+    // Control page keeps its own vector content (an actual embedded font entry, not just the
+    // empty placeholder dict).
+    const controlDict = out.getPage(1).node;
+    const controlFonts = controlDict.Resources()?.lookup(PDFName.of('Font'), PDFDict);
+    expect(controlFonts?.keys().length).toBeGreaterThan(0);
+  });
+
+  it('purges the orphaned original page content — the sensitive text does not survive anywhere, even hex-encoded', async () => {
+    // pdf-lib encodes drawn text as a hex string in the content stream (not literal ASCII), so a
+    // literal-ASCII byte-grep alone is a weak guarantee. Decode every stream in the reloaded output
+    // and confirm the hex-encoded form is gone too (this is what the pdfGc mark-and-sweep buys us —
+    // without it, the orphaned page dict/content stream survive unreferenced in the file).
+    const bytesA = await makeSourcePdfWithText();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [
+      { id: makeId(), type: 'redaction', page: 0, bounds: { x: 15, y: 295, width: 160, height: 24 }, fill: '#000000' },
+    ];
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, docMetadata: {}, rasterize: fakeRasterize });
+    const bytes = await blobToBytes(blob);
+
+    const hexEncoded = Buffer.from('PRIVILEGED-4213', 'latin1').toString('hex').toUpperCase();
+    const reloaded = await PDFDocument.load(bytes);
+    let foundHex = false;
+    for (const [, obj] of reloaded.context.enumerateIndirectObjects()) {
+      const withContentsString = obj as { getContentsString?: () => string };
+      if (typeof withContentsString.getContentsString === 'function') {
+        if (withContentsString.getContentsString().toUpperCase().includes(hexEncoded)) foundHex = true;
+      }
+    }
+    expect(foundHex).toBe(false);
+  });
+
+  it('destroys both a text object and an inserted image object under a redaction region (whole-page flatten)', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]);
+    const bytesA = await doc.save();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const PNG_1x1 = Uint8Array.from(
+      atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),
+      (c) => c.charCodeAt(0),
+    );
+    const assetId = 'cccccccc-cccc-4ccc-8ccc-000000000001';
+    const objects: DocObject[] = [
+      {
+        id: makeId(),
+        type: 'image',
+        page: 0,
+        bounds: { x: 20, y: 30, width: 50, height: 50 },
+        rotation: 0,
+        opacity: 1,
+        asset: { assetId, sha256: 's', mime: 'image/png', naturalWidth: 1, naturalHeight: 1 },
+      },
+      { id: makeId(), type: 'redaction', page: 0, bounds: { x: 0, y: 0, width: 300, height: 400 }, fill: '#000000' },
+    ];
+    const assets = { get: (id: string) => (id === assetId ? { bytes: PNG_1x1, mime: 'image/png' as const } : undefined) };
+
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, assets, docMetadata: {}, rasterize: fakeRasterize });
+    const bytes = await blobToBytes(blob);
+    const out = await PDFDocument.load(bytes);
+    const resources = out.getPage(0).node.Resources();
+    const xobjects = resources?.lookup(PDFName.of('XObject'), PDFDict);
+    // Only the single flattened redaction bitmap remains — the inserted image object is gone too.
+    expect(xobjects!.keys().length).toBe(1);
+  });
+
+  it('overprints an optional label in white over the redaction mark on the replacement page', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]);
+    const bytesA = await doc.save();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [
+      {
+        id: makeId(),
+        type: 'redaction',
+        page: 0,
+        bounds: { x: 50, y: 50, width: 100, height: 40 },
+        fill: '#000000',
+        label: 'Exemption 5',
+      },
+    ];
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, docMetadata: {}, rasterize: fakeRasterize });
+    const bytes = await blobToBytes(blob);
+    const pdfjsDoc = await getPdfjsDoc(bytes);
+    const page = await pdfjsDoc.getPage(1);
+    const content = await page.getTextContent();
+    const strings = content.items.map((i) => ('str' in i ? i.str : '')).join(' ');
+    expect(strings).toContain('Exemption 5');
+    await pdfjsDoc.destroy();
+  });
+});
+
+describe('exportPdf — blur non-guarantee (blur != redaction)', () => {
+  it('leaves the underlying text extractable after a blur bake (documents blur is NOT secure)', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 400]);
+    const font = await doc.embedFont('Helvetica');
+    page.drawText('STILL-READABLE-9001', { x: 20, y: 300, size: 14, font, color: rgb(0, 0, 0) });
+    const bytesA = await doc.save();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [{ id: makeId(), type: 'blur', page: 0, bounds: { x: 15, y: 295, width: 160, height: 24 }, radiusPt: 6 }];
+
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, docMetadata: {}, rasterize: fakeRasterize });
+    const bytes = await blobToBytes(blob);
+
+    const pdfjsDoc = await getPdfjsDoc(bytes);
+    const p = await pdfjsDoc.getPage(1);
+    const content = await p.getTextContent();
+    const strings = content.items.map((i) => ('str' in i ? i.str : '')).join('');
+    expect(strings).toContain('STILL-READABLE-9001');
+    await pdfjsDoc.destroy();
+
+    // ...and the page also gained an image overlay (the blurred bitmap), on top of the vector text.
+    const out = await PDFDocument.load(bytes);
+    const resources = out.getPage(0).node.Resources();
+    const xobjects = resources?.lookup(PDFName.of('XObject'), PDFDict);
+    expect(xobjects).toBeDefined();
+    expect(xobjects!.keys().length).toBeGreaterThan(0);
+    // blur is non-destructive: the page keeps its own Font resource (still vector, not flattened).
+    expect(resources?.lookup(PDFName.of('Font'))).toBeDefined();
+  });
+});
+
+describe('exportPdf — RASTERIZER_REQUIRED', () => {
+  it('throws when blur/redaction objects are in scope but no rasterizer is provided', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]);
+    const bytesA = await doc.save();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [
+      { id: makeId(), type: 'redaction', page: 0, bounds: { x: 0, y: 0, width: 10, height: 10 }, fill: '#000000' },
+    ];
+    await expect(exportPdf({ registry, pages, annotations: [], objects, docMetadata: {} })).rejects.toMatchObject({
+      code: 'RASTERIZER_REQUIRED',
+    });
+  });
+
+  it('throws for blur-only scope too', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]);
+    const bytesA = await doc.save();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [{ id: makeId(), type: 'blur', page: 0, bounds: { x: 0, y: 0, width: 10, height: 10 }, radiusPt: 4 }];
+    await expect(exportPdf({ registry, pages, annotations: [], objects, docMetadata: {} })).rejects.toMatchObject({
+      code: 'RASTERIZER_REQUIRED',
+    });
+  });
+
+  it('does NOT throw when a selection excludes the only page carrying blur/redaction objects', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]);
+    doc.addPage([300, 400]);
+    const bytesA = await doc.save();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [
+      { id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 },
+      { id: 'p1', documentId: DOC_A, sourcePageIndex: 1, rotation: 0 },
+    ];
+    const objects: DocObject[] = [
+      { id: makeId(), type: 'redaction', page: 0, bounds: { x: 0, y: 0, width: 10, height: 10 }, fill: '#000000' },
+    ];
+    // export only page 1 (no rasterizer needed since the redaction object lives on page 0)
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, docMetadata: {}, selection: [1] });
+    expect(blob.type).toBe('application/pdf');
+  });
+});
+
+describe('exportPdf — bake progress phases', () => {
+  it('reports draw-objects/bake-blur/bake-redaction phases in addition to the existing ones', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]);
+    const bytesA = await doc.save();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [
+      { id: makeId(), type: 'blur', page: 0, bounds: { x: 10, y: 10, width: 20, height: 20 }, radiusPt: 4 },
+      { id: makeId(), type: 'redaction', page: 0, bounds: { x: 40, y: 40, width: 20, height: 20 }, fill: '#000000' },
+    ];
+    const phases = new Set<string>();
+    await exportPdf({
+      registry,
+      pages,
+      annotations: [],
+      objects,
+      docMetadata: {},
+      rasterize: fakeRasterize,
+      onProgress: (p) => phases.add(p.phase),
+    });
+    expect(phases.has('bake-blur')).toBe(true);
+    expect(phases.has('bake-redaction')).toBe(true);
+  });
+});

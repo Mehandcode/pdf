@@ -3,7 +3,14 @@
 // and exactly once per generated blob — Download/Print/Share never re-consume.
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ExportError, exportDocx, exportPdf, parsePageRanges, type ExportProgress } from '@pdfsuite/pdf-engine';
+import {
+  ExportError,
+  exportDocx,
+  exportPdf,
+  parsePageRanges,
+  renderPdfPageToImageData,
+  type ExportProgress,
+} from '@pdfsuite/pdf-engine';
 import type { EntitlementsDTO } from '@pdfsuite/shared';
 import { ApiError, entitlementsApi } from '../../api/client';
 import type { EngineContext } from '../../engine/EngineContext';
@@ -19,6 +26,7 @@ type SelectionMode = 'all' | 'current' | 'custom';
 
 type Step =
   | { kind: 'configure' }
+  | { kind: 'confirm-redaction'; count: number }
   | { kind: 'granting' }
   | { kind: 'generating'; progress: ExportProgress | { phase: string; done: number; total: number } | null }
   | { kind: 'ready'; blob: Blob; filename: string }
@@ -67,6 +75,14 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
   const canGenerate =
     dto !== null && (selectionMode !== 'custom' || (rangeResult !== null && rangeResult.ok && rangeResult.pages.length > 0));
 
+  // WS3 (§4.3/§4.4): redaction is permanent on export — count regions in the CURRENT selection
+  // scope so the confirm copy ("N region(s) will be permanently redacted") is accurate.
+  const redactionCount = useMemo(() => {
+    if (format !== 'pdf') return 0;
+    const scoped = selection === undefined ? null : new Set(selection);
+    return objects.filter((o) => o.type === 'redaction' && (scoped === null || scoped.has(o.page))).length;
+  }, [format, objects, selection]);
+
   const meter = useMemo(() => {
     if (!entitlements) return null;
     const limit = entitlements.limits.exportsPerMonth;
@@ -107,6 +123,7 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
           assets: { get: (id) => assetBytes.get(id) },
           docMetadata: dto.docMetadata,
           selection,
+          rasterize: renderPdfPageToImageData,
           onProgress: (p) => setStep({ kind: 'generating', progress: p }),
           signal: signal.signal,
         });
@@ -138,13 +155,8 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
     }
   }, [dto, engine, format, pages, annotations, objects, selection]);
 
-  const onGenerate = useCallback((): void => {
-    if (!canGenerate || !dto) return;
-    if (grantedRef.current) {
-      // Retry after an engine (not grant) failure — reuse the held grant (§4.2 E3), no re-consume.
-      void runEngine();
-      return;
-    }
+  const proceedToGrant = useCallback((): void => {
+    if (!dto) return;
     setStep({ kind: 'granting' });
     entitlementsApi.consume('export').then(
       () => {
@@ -164,7 +176,26 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
         setStep({ kind: 'error', message: err instanceof Error ? err.message : 'Could not verify your plan.' });
       },
     );
-  }, [canGenerate, dto, runEngine]);
+  }, [dto, runEngine]);
+
+  const onGenerate = useCallback((): void => {
+    if (!canGenerate || !dto) return;
+    if (grantedRef.current) {
+      // Retry after an engine (not grant) failure — reuse the held grant (§4.2 E3), no re-consume.
+      void runEngine();
+      return;
+    }
+    // WS3: redaction is permanent on export — confirm before spending the grant.
+    if (redactionCount > 0) {
+      setStep({ kind: 'confirm-redaction', count: redactionCount });
+      return;
+    }
+    proceedToGrant();
+  }, [canGenerate, dto, redactionCount, runEngine, proceedToGrant]);
+
+  const onConfirmRedaction = useCallback((): void => {
+    proceedToGrant();
+  }, [proceedToGrant]);
 
   // Changing format/selection invalidates any generated blob and any held grant (§4.2: "changing
   // format or page selection invalidates the blob -> next Generate consumes again").
@@ -293,6 +324,29 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
           </>
         )}
 
+        {step.kind === 'confirm-redaction' && (
+          <>
+            <p className="alert-error" role="alert" data-testid="export-redaction-confirm">
+              {step.count} region{step.count === 1 ? '' : 's'} will be permanently redacted. This cannot be undone after export —
+              the underlying content is destroyed, not just hidden.
+            </p>
+            <div className="navbar-group">
+              <button type="button" className="btn btn-small" onClick={() => setStep({ kind: 'configure' })}>
+                Cancel
+              </button>
+              <span className="navbar-spacer" />
+              <button
+                type="button"
+                className="btn btn-small btn-primary"
+                onClick={onConfirmRedaction}
+                data-testid="export-redaction-confirm-continue"
+              >
+                Redact and export
+              </button>
+            </div>
+          </>
+        )}
+
         {step.kind === 'granting' && <p>Checking your plan…</p>}
 
         {step.kind === 'generating' && (
@@ -393,6 +447,8 @@ function describeExportError(err: ExportError): string {
       return 'The selected pages are invalid for this document.';
     case 'UNKNOWN_DOCUMENT':
       return 'A referenced document could not be found.';
+    case 'RASTERIZER_REQUIRED':
+      return 'This document has blur/redaction regions that require page rendering support, which is unavailable in this browser.';
     default:
       return err.message;
   }

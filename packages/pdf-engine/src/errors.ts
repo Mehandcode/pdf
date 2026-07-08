@@ -8,7 +8,8 @@ export type ExportErrorCode =
   | 'UNKNOWN_DOCUMENT' // PageRef.documentId not in registry
   | 'UNKNOWN_ASSET' // WS2: image object references an asset with no bytes resolvable
   | 'CANCELLED' // AbortSignal fired
-  | 'EMPTY_TEXT'; // DOCX: zero extractable text across the whole selection
+  | 'EMPTY_TEXT' // DOCX: zero extractable text across the whole selection
+  | 'RASTERIZER_REQUIRED'; // WS3: blur/redaction objects in scope but no PageRasterizer was injected
 
 export class ExportError extends Error {
   public readonly code: ExportErrorCode;

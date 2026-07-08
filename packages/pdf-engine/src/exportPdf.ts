@@ -11,6 +11,7 @@ import {
   PDFName,
   PDFPage,
   PDFString,
+  StandardFonts,
   degrees,
   lineTo,
   moveTo,
@@ -23,14 +24,24 @@ import {
   setLineWidth,
   setStrokingColor,
   stroke,
+  type PDFFont,
   type PDFImage,
   type PDFRef,
 } from 'pdf-lib';
-import type { Annotation, DocObject, ImageObject, PageRef, Pt } from '@pdfsuite/shared';
+import type { Annotation, BlurRegion, DocObject, ImageObject, PageRef, Pt, RedactionRegion } from '@pdfsuite/shared';
+import { boundsToPx, clampDpi } from './bakeGeometry';
 import type { DocumentRegistry } from './docSource';
 import { ExportError } from './errors';
 import { planSelection } from './planSelection';
+import { applyRedactionFill, boxBlur } from './pixelOps';
+import { pruneUnreachableObjects } from './pdfGc';
+import { encodePng } from './pngEncode';
+import { cropImageData, type RenderedPage } from './rasterizePage';
 import { createYieldState, maybeYield } from './yield';
+
+/** Injectable page-to-bitmap renderer (03-editor-expansion.md §4.3). The browser passes
+ * `renderPdfPageToImageData` from `rasterizePage.ts`; Node tests inject a synthetic/fake one. */
+export type PageRasterizer = (pdfBytes: Uint8Array, pageIndex: number, dpi: number) => Promise<RenderedPage>;
 
 export interface DocMetadata {
   title?: string;
@@ -40,7 +51,7 @@ export interface DocMetadata {
 }
 
 export interface ExportProgress {
-  phase: 'load-sources' | 'copy-pages' | 'draw-annotations' | 'serialize';
+  phase: 'load-sources' | 'copy-pages' | 'draw-objects' | 'draw-annotations' | 'bake-blur' | 'bake-redaction' | 'serialize';
   done: number;
   total: number;
 }
@@ -58,6 +69,10 @@ export interface ExportPdfInput {
   assets?: AssetSource; // WS2 — resolves image-object bytes; required iff objects reference assets
   docMetadata: DocMetadata;
   selection?: number[];
+  /** WS3 — required iff blur/redaction objects are present in the export scope (else RASTERIZER_REQUIRED). */
+  rasterize?: PageRasterizer;
+  /** WS3 — DPI for the blur/redaction bake rasterization, clamped to [150,300], default 200. */
+  redactionDpi?: number;
   onProgress?: (p: ExportProgress) => void;
   signal?: AbortSignal;
 }
@@ -326,9 +341,17 @@ function writeDocMetadata(doc: PDFDocument, m: DocMetadata): void {
 }
 
 export async function exportPdf(input: ExportPdfInput): Promise<Blob> {
-  const { registry, pages, annotations, objects = [], assets, docMetadata, selection, onProgress, signal } = input;
+  const { registry, pages, annotations, objects = [], assets, docMetadata, selection, rasterize, redactionDpi, onProgress, signal } =
+    input;
   const plan = planSelection(pages, annotations, selection, objects);
   const yieldState = createYieldState();
+
+  // -- WS3 fail-fast: blur/redaction objects require an injected rasterizer -----------------
+  const scopedTypes = new Set<DocObject['type']>();
+  for (const list of plan.objectsByOutputIndex.values()) for (const o of list) scopedTypes.add(o.type);
+  if ((scopedTypes.has('blur') || scopedTypes.has('redaction')) && !rasterize) {
+    throw new ExportError('RASTERIZER_REQUIRED', 'Blur/redaction objects are in scope but no PageRasterizer was provided');
+  }
 
   // -- phase load-sources --------------------------------------------------
   const neededDocIds = unique(plan.orderedRefs.map((r) => r.ref.documentId));
@@ -387,27 +410,131 @@ export async function exportPdf(input: ExportPdfInput): Promise<Blob> {
     await maybeYield(yieldState, signal);
   }
 
-  // -- phase draw-annotations ------------------------------------------------
+  // -- phase draw-objects + draw-annotations ----------------------------------------------
   const ctx = makeDrawCtx(out);
-  let total = 0;
-  for (const list of plan.annotationsByOutputIndex.values()) total += list.length;
-  let n = 0;
+  let objTotal = 0;
+  for (const list of plan.objectsByOutputIndex.values()) for (const o of list) if (o.type === 'image') objTotal += 1; // WS4 text joins this count
+  let objN = 0;
+  let annTotal = 0;
+  for (const list of plan.annotationsByOutputIndex.values()) annTotal += list.length;
+  let annN = 0;
   for (let outIdx = 0; outIdx < outPages.length; outIdx++) {
     const page = outPages[outIdx];
-    // WS2: inserted image objects paint BELOW annotations (fixed draw order; WS3 redaction bakes last).
+    // WS2: inserted image objects paint BELOW annotations (fixed draw order; WS3 bake passes run last).
     if (assets) {
       for (const o of plan.objectsByOutputIndex.get(outIdx) ?? []) {
-        if (o.type === 'image') await drawImageObject(page, o as ImageObject, assets, ctx);
+        if (o.type === 'image') {
+          await drawImageObject(page, o as ImageObject, assets, ctx);
+          objN += 1;
+          onProgress?.({ phase: 'draw-objects', done: objN, total: objTotal });
+        }
+        // WS4 dispatch point: manual/OCR text objects will draw here too (drawTextObject(page, o, ...)).
         await maybeYield(yieldState, signal);
       }
     }
     const list = plan.annotationsByOutputIndex.get(outIdx) ?? [];
     for (const a of list) {
       await drawAnnotation(out, page, a, ctx);
-      n += 1;
-      onProgress?.({ phase: 'draw-annotations', done: n, total });
+      annN += 1;
+      onProgress?.({ phase: 'draw-annotations', done: annN, total: annTotal });
       await maybeYield(yieldState, signal);
     }
+  }
+
+  // -- phase bake-blur (WS3, §4.3): non-destructive obscure, page stays vector -------------
+  const blurPages: { outIdx: number; regions: BlurRegion[] }[] = [];
+  for (let outIdx = 0; outIdx < outPages.length; outIdx++) {
+    const regions = (plan.objectsByOutputIndex.get(outIdx) ?? []).filter((o): o is BlurRegion => o.type === 'blur');
+    if (regions.length > 0) blurPages.push({ outIdx, regions });
+  }
+  if (blurPages.length > 0) {
+    const dpi = clampDpi(redactionDpi);
+    // One snapshot suffices for every qualifying page: blur draws onto page N don't change page M's
+    // content stream, so rasterizing each page against this pre-bake snapshot is equivalent to (and
+    // cheaper than) re-serializing per page.
+    const snapshot = await out.save({ useObjectStreams: true });
+    let done = 0;
+    for (const { outIdx, regions } of blurPages) {
+      const rendered = await rasterize!(snapshot, outIdx, dpi);
+      const page = outPages[outIdx];
+      const scale = dpi / 72;
+      for (const region of regions) {
+        const rectPx = boundsToPx(region.bounds, rendered.heightPt, dpi, rendered.img.width, rendered.img.height);
+        if (rectPx.width <= 0 || rectPx.height <= 0) continue;
+        const cropped = cropImageData(rendered.img, rectPx.x, rectPx.y, rectPx.width, rectPx.height);
+        boxBlur(cropped, Math.round((region.radiusPt * dpi) / 72));
+        const embedded = await out.embedPng(encodePng(cropped));
+        // Draw back in the page's OWN (raw, unrotated) frame — the same frame `region.bounds` is
+        // already in — using the clamped px rect's own extent (handles partial off-page regions).
+        const wPt = rectPx.width / scale;
+        const hPt = rectPx.height / scale;
+        page.drawImage(embedded, {
+          x: rectPx.x / scale,
+          y: rendered.heightPt - rectPx.y / scale - hPt,
+          width: wPt,
+          height: hPt,
+        });
+      }
+      done += 1;
+      onProgress?.({ phase: 'bake-blur', done, total: blurPages.length });
+      await maybeYield(yieldState, signal);
+    }
+  }
+
+  // -- phase bake-redaction (WS3, §4.3): TRUE destruction, whole page flattens -------------
+  const redactionPages: { outIdx: number; regions: RedactionRegion[] }[] = [];
+  for (let outIdx = 0; outIdx < outPages.length; outIdx++) {
+    const regions = (plan.objectsByOutputIndex.get(outIdx) ?? []).filter((o): o is RedactionRegion => o.type === 'redaction');
+    if (regions.length > 0) redactionPages.push({ outIdx, regions });
+  }
+  if (redactionPages.length > 0) {
+    const dpi = clampDpi(redactionDpi);
+    // One post-blur snapshot for every qualifying page, for the same reason as bake-blur above.
+    const snapshot = await out.save({ useObjectStreams: true });
+    let labelFont: PDFFont | undefined;
+    let done = 0;
+    for (const { outIdx, regions } of redactionPages) {
+      const rendered = await rasterize!(snapshot, outIdx, dpi);
+      const scale = dpi / 72;
+      const rectsPx = regions.map((r) => boundsToPx(r.bounds, rendered.heightPt, dpi, rendered.img.width, rendered.img.height));
+      for (let i = 0; i < regions.length; i++) {
+        if (rectsPx[i].width <= 0 || rectsPx[i].height <= 0) continue;
+        applyRedactionFill(rendered.img, [rectsPx[i]], regions[i].fill);
+      }
+      const embedded = await out.embedPng(encodePng(rendered.img));
+
+      // Replace the whole page with a single flattened image (Option C — redaction destroys the
+      // ENTIRE page's vector/text content, not just the marked pixels). The replacement page uses
+      // Rotate=0 with a box sized to the RENDERED (rotation-aware) visual dimensions — the only
+      // choice consistent with the injected `rasterize` contract, which already bakes the source
+      // page's effective rotation into the bitmap (see bakeGeometry.ts's rotation-scope note).
+      out.removePage(outIdx);
+      const newPage = out.insertPage(outIdx, [rendered.widthPt, rendered.heightPt]);
+      newPage.drawImage(embedded, { x: 0, y: 0, width: rendered.widthPt, height: rendered.heightPt });
+      outPages[outIdx] = newPage;
+
+      for (let i = 0; i < regions.length; i++) {
+        const label = regions[i].label;
+        if (!label) continue;
+        if (!labelFont) labelFont = await out.embedFont(StandardFonts.Helvetica);
+        const rect = rectsPx[i];
+        const size = Math.max(6, Math.min(18, rect.height / scale / 2));
+        const textWidth = labelFont.widthOfTextAtSize(label, size);
+        const cxPt = (rect.x + rect.width / 2) / scale;
+        const cyPt = rendered.heightPt - (rect.y + rect.height / 2) / scale;
+        // Label is drawn as TEXT on the replacement page (not baked into pixels) — white, standard font.
+        newPage.drawText(label, { x: cxPt - textWidth / 2, y: cyPt - size * 0.35, size, font: labelFont, color: rgb(1, 1, 1) });
+      }
+
+      done += 1;
+      onProgress?.({ phase: 'bake-redaction', done, total: redactionPages.length });
+      await maybeYield(yieldState, signal);
+    }
+    // Mark-and-sweep GC (pdfGc.ts): pdf-lib's removePage only unlinks the Kids entry — the orphaned
+    // pages' content streams/fonts/images remain registered and would otherwise still be serialized
+    // into the output by save() (`enumerateIndirectObjects()` writes ALL registered objects, not
+    // just reachable ones). This is what actually makes the redaction destructive at the byte level.
+    pruneUnreachableObjects(out);
   }
 
   // -- metadata, then phase serialize --------------------------------
