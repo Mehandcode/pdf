@@ -9,14 +9,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildTextObjectsFromOcr,
   classifyPage,
+  clusterTextLines,
   ExportError,
   extractPositionedText,
+  joinLineText,
   renderPdfPageToImageData,
   runOcr,
   type OcrWorkerLike,
   type PositionedItem,
 } from '@pdfsuite/pdf-engine';
-import type { PageRef, RectPts, TextObject } from '@pdfsuite/shared';
+import { CONSUME_MAX_COUNT, type PageRef, type RectPts, type TextObject } from '@pdfsuite/shared';
 import { ApiError, entitlementsApi } from '../../api/client';
 import type { EngineContext } from '../../engine/EngineContext';
 import { useAnnotationsStore } from '../../stores/annotations';
@@ -27,12 +29,12 @@ import { createTesseractWorker, type OcrLoadProgress } from './ocrAssets';
 /** Page raster DPI fed to Tesseract — matches the design spec's fixed OCR DPI. */
 const RENDER_DPI = 200;
 
-/** `ConsumeRequestSchema` (shared/api.ts) caps a single consume request's `count` at 500, but a
- * premium project can hold up to 2000 pages (PLAN_LIMITS.premium.maxPages) — so an "OCR all
- * pages" grant is issued as sequential chunks of at most this size, ALL before any engine work
- * runs. (With today's plans a free user's first chunk already exceeds the 10-page cap and fails
- * upfront, and premium is unlimited, so chunking never partially burns quota in practice.) */
-const CONSUME_MAX_COUNT = 500;
+// `CONSUME_MAX_COUNT` (imported from @pdfsuite/shared, mirrored by `ConsumeRequestSchema`'s
+// `.max()`) caps a single consume request's `count`, but a premium project can hold up to 2000
+// pages (PLAN_LIMITS.premium.maxPages) — so an "OCR all pages" grant is issued as sequential
+// chunks of at most this size, ALL before any engine work runs. (With today's plans a free user's
+// first chunk already exceeds the 10-page cap and fails upfront, and premium is unlimited, so
+// chunking never partially burns quota in practice.)
 
 const BORN_DIGITAL_FONT_MIN_PT = 4;
 const BORN_DIGITAL_FONT_MAX_PT = 400;
@@ -77,10 +79,6 @@ export interface UseOcrResult {
   dismissNotice(): void;
 }
 
-function mean(values: readonly number[]): number {
-  return values.reduce((s, v) => s + v, 0) / values.length;
-}
-
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -89,39 +87,21 @@ function median(values: readonly number[]): number {
 
 /**
  * Group already-extracted `PositionedItem[]` (PDF points, y-up baseline — see textExtraction.ts)
- * into line-level text objects, DIRECTLY (no Tesseract) — the born-digital fast path. Mirrors the
- * line-clustering idea in `exportDocx.ts#reconstructPage` (same baseline-proximity heuristic) but,
- * unlike that text-only helper, keeps each line's bounding box so the result is placeable as a
- * `TextObject`. `source:'manual'` (not `'ocr'`): this text came from the PDF's own extractable
- * layer, not a Tesseract guess, so it carries no `confidence` and gets no low-confidence hint.
+ * into line-level text objects, DIRECTLY (no Tesseract) — the born-digital fast path. Uses the
+ * shared `clusterTextLines`/`joinLineText` primitive (`@pdfsuite/pdf-engine/lineClustering.ts`,
+ * same one `exportDocx.ts#reconstructPage` uses) but, unlike that text-only helper, keeps each
+ * line's bounding box so the result is placeable as a `TextObject`. `source:'manual'` (not
+ * `'ocr'`): this text came from the PDF's own extractable layer, not a Tesseract guess, so it
+ * carries no `confidence` and gets no low-confidence hint.
  */
 function buildTextObjectsFromPositionedItems(page: number, items: readonly PositionedItem[]): TextObject[] {
   if (items.length === 0) return [];
-  const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
-  const lines: PositionedItem[][] = [];
-  let lineY = 0;
-  for (const item of sorted) {
-    const last = lines[lines.length - 1];
-    if (last && Math.abs(item.y - lineY) <= Math.max(2, 0.4 * item.h)) {
-      last.push(item);
-      lineY = mean(last.map((t) => t.y));
-    } else {
-      lines.push([item]);
-      lineY = item.y;
-    }
-  }
+  const lines = clusterTextLines(items);
 
   const objects: TextObject[] = [];
   for (const line of lines) {
-    const ordered = [...line].sort((a, b) => a.x - b.x);
-    let text = ordered[0].str;
-    for (let i = 1; i < ordered.length; i++) {
-      const prev = ordered[i - 1];
-      const cur = ordered[i];
-      const gap = cur.x - (prev.x + prev.w);
-      text += (gap > 0.25 * cur.h ? ' ' : '') + cur.str;
-    }
-    text = text.replace(/\s+/g, ' ').trim();
+    const ordered = line.items;
+    const text = joinLineText(ordered).replace(/\s+/g, ' ').trim();
     if (text === '') continue;
 
     const x0 = Math.min(...ordered.map((t) => t.x));
@@ -214,6 +194,10 @@ export function useOcr(opts: UseOcrOptions = {}): UseOcrResult {
         let bornDigitalObjects: TextObject[] = [];
 
         for (const pageIndex of pageIndexes) {
+          // Re-review item 3: check per-iteration so cancel during a large detection phase
+          // (unmetered — detection itself costs no quota) stops promptly instead of grinding
+          // through the rest of pageIndexes first.
+          if (controller.signal.aborted) break;
           const ref = refs[pageIndex];
           if (!ref) continue;
           const page = await engine.docs.getPage(ref.documentId, ref.sourcePageIndex);
@@ -244,6 +228,11 @@ export function useOcr(opts: UseOcrOptions = {}): UseOcrResult {
         if (scanned.length > 0) {
           try {
             for (let granted = 0; granted < scanned.length; granted += CONSUME_MAX_COUNT) {
+              // Re-review finding 1: a cancel landing while a PRIOR chunk was in flight (or
+              // between chunks) must stop the grant here — otherwise a cancelled >500-page run
+              // would still consume the FULL requested count instead of just what was already
+              // in flight, breaking the cancel-gates-consume guarantee for the multi-chunk case.
+              if (controller.signal.aborted) break;
               const count = Math.min(CONSUME_MAX_COUNT, scanned.length - granted);
               await entitlementsApi.consume('ocr', count);
               consumedPages += count;

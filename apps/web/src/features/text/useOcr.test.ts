@@ -252,4 +252,54 @@ describe('useOcr — chunked consume for >500 scanned pages (fix review Importan
     expect(lastConsumeOrder).toBeLessThan(firstRenderOrder);
     expect(renderPdfPageToImageDataMock).toHaveBeenCalledTimes(1200);
   });
+
+  it('cancel after the first chunk resolves stops the loop before the next chunk is requested (re-review finding 1)', async () => {
+    setPages(1200);
+    const { result } = renderHook(() => useOcr());
+    extractPositionedTextMock.mockResolvedValue([]); // every page scanned
+    renderPdfPageToImageDataMock.mockResolvedValue({ img: fakeImg(), widthPt: 612, heightPt: 792 });
+    runOcrMock.mockResolvedValue([]);
+    buildTextObjectsFromOcrMock.mockReturnValue([]);
+    consumeMock.mockImplementation(async () => {
+      // The abort lands right after the FIRST chunk's consume call resolves — before the loop
+      // gets a chance to issue the second (of three) chunks for 1200 pages.
+      if (consumeMock.mock.calls.length === 1) result.current.cancel();
+      return { allowed: true, remaining: -1 };
+    });
+
+    await act(async () => {
+      await result.current.runPageOcr(
+        fakeEngine(),
+        Array.from({ length: 1200 }, (_, i) => i),
+      );
+    });
+
+    expect(consumeMock.mock.calls.length).toBeLessThan(3);
+    expect(consumeMock.mock.calls).toEqual([['ocr', 500]]);
+    expect(runOcrMock).not.toHaveBeenCalled();
+    expect(useObjectsStore.getState().objects).toHaveLength(0);
+    expect(result.current.notice).toContain('500 OCR page credit');
+  });
+});
+
+describe('useOcr — detection loop aborts promptly (re-review item 3)', () => {
+  it('stops issuing extractPositionedText calls once cancelled mid-detection', async () => {
+    setPages(50);
+    const { result } = renderHook(() => useOcr());
+    extractPositionedTextMock.mockImplementation(async () => {
+      if (extractPositionedTextMock.mock.calls.length === 1) result.current.cancel();
+      return manyItems(); // born-digital, would otherwise proceed with no consume
+    });
+
+    await act(async () => {
+      await result.current.runPageOcr(
+        fakeEngine(),
+        Array.from({ length: 50 }, (_, i) => i),
+      );
+    });
+
+    expect(extractPositionedTextMock.mock.calls.length).toBeLessThan(50);
+    expect(consumeMock).not.toHaveBeenCalled();
+    expect(useObjectsStore.getState().objects).toHaveLength(0);
+  });
 });
