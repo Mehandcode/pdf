@@ -43,7 +43,6 @@ export function TextLayer({ page, viewport, zoom, pointerEventsAuto, onTextAvail
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, viewport]);
 
   const style: CSSProperties & Record<string, string | number> = {

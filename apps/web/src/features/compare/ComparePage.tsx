@@ -19,7 +19,6 @@ export function ComparePage(): JSX.Element {
       reset();
       destroyCompareEngineContext();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const showResults = status === 'running' || status === 'ready' || (status === 'error' && useCompareStore.getState().result !== null);

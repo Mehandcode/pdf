@@ -10,7 +10,6 @@ export function App(): JSX.Element {
   useEffect(() => {
     void bootstrap();
     // Bootstrap once on mount; session actions themselves update status thereafter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (status === 'idle' || status === 'loading') {
