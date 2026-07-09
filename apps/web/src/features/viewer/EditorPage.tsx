@@ -508,6 +508,8 @@ export function EditorPage(): JSX.Element {
         premiumFeatures={premiumFeatures}
         onLockedFeature={(feature) => setUpsellFeature(feature)}
         onSignatureTool={() => setSignatureOpen(true)}
+        engine={engine}
+        entitlements={entitlements}
       />
       <FindBar onJump={(p) => jumpTo(p, 'jump')} />
 

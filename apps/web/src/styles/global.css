@@ -515,6 +515,14 @@ a {
   background: rgba(47, 111, 237, 0.35);
 }
 
+/* Task 9 (WS4) — OCR text objects Tesseract wasn't confident about (confidence < 0.6). Subtle,
+   not flashing (professional restraint per the OCR design spec) — a dotted underline hint. */
+.text-low-confidence {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--color-text-muted, #6b6b74);
+  text-underline-offset: 2px;
+}
+
 /* Annotate toolbar */
 .tool-btn {
   position: relative;

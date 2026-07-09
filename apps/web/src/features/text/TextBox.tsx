@@ -25,6 +25,11 @@ import { FONT_STACKS, growBoundsForContent } from './textGeometry';
 
 const BORDER_PX = 6;
 
+/** Task 9 (WS4) — OCR text objects below this confidence get a low-confidence hint (subtle dotted
+ * underline + tooltip), per the OCR design spec's "not flashing, professional restraint". */
+const LOW_CONFIDENCE_THRESHOLD = 0.6;
+const LOW_CONFIDENCE_TOOLTIP = 'Low OCR confidence — click to correct';
+
 export interface TextBoxProps {
   object: TextObject;
   viewport: ViewportLike | null;
@@ -222,6 +227,7 @@ export function TextBox({
   const scale = viewport?.scale ?? 1;
   const fontSizePx = object.fontSize * scale;
   const lineHeightPx = fontSizePx * object.lineHeight;
+  const isLowConfidence = object.source === 'ocr' && object.confidence !== undefined && object.confidence < LOW_CONFIDENCE_THRESHOLD;
 
   return (
     <div
@@ -246,6 +252,8 @@ export function TextBox({
       <div
         ref={editableRef}
         data-testid={`text-box-content-${object.id}`}
+        className={isLowConfidence ? 'text-low-confidence' : undefined}
+        title={isLowConfidence ? LOW_CONFIDENCE_TOOLTIP : undefined}
         contentEditable={interactive && editing}
         suppressContentEditableWarning
         tabIndex={interactive ? 0 : -1}

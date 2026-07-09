@@ -3,10 +3,12 @@
 // slider, per-page undo/redo + clear-page, and plan gating (§7.2 — locked premium tools show a
 // lock badge and trigger the upsell affordance instead of activating).
 import { Fragment } from 'react';
-import type { PremiumFeature, ToolId } from '@pdfsuite/shared';
+import type { EntitlementsDTO, PremiumFeature, ToolId } from '@pdfsuite/shared';
+import type { EngineContext } from '../../engine/EngineContext';
 import { useAnnotationsStore, type StyleToolId } from '../../stores/annotations';
 import { useObjectsStore } from '../../stores/objects';
 import { useViewerStore, type ActiveTool } from '../../stores/viewer';
+import { OcrRunButton } from '../text/OcrRunButton';
 import { TextPropertiesPanel } from '../text/TextPropertiesPanel';
 import { ImageToolControls } from './ImageToolControls';
 
@@ -57,6 +59,11 @@ export interface AnnotateToolbarProps {
   onLockedFeature(feature: PremiumFeature): void;
   /** Called when the signature tool is picked and no pending signature exists (opens the dialog). */
   onSignatureTool(): void;
+  /** Engine handles + entitlements for the OCR run button (Task 9). Optional/undefined before the
+   * editor has loaded a project (or in tests that don't exercise OCR) — the button just doesn't
+   * render, same convention as `allowedTools`/`premiumFeatures` being `null` while loading. */
+  engine?: EngineContext | null;
+  entitlements?: EntitlementsDTO | null;
 }
 
 export function AnnotateToolbar({
@@ -65,6 +72,8 @@ export function AnnotateToolbar({
   premiumFeatures,
   onLockedFeature,
   onSignatureTool,
+  engine,
+  entitlements,
 }: AnnotateToolbarProps): JSX.Element {
   const activeTool = useViewerStore((s) => s.activeTool);
   const setActiveTool = useViewerStore((s) => s.setActiveTool);
@@ -275,6 +284,8 @@ export function AnnotateToolbar({
       )}
 
       {activeTool === 'image' && <ImageToolControls />}
+
+      {activeTool === 'text' && engine && <OcrRunButton engine={engine} entitlements={entitlements ?? null} />}
 
       {(activeTool === 'blur' || activeTool === 'redaction') && (
         <span className="toolbar-field muted" role="status" data-testid="region-tool-hint">

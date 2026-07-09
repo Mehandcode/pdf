@@ -319,6 +319,31 @@ describe('border drag moves the box', () => {
   });
 });
 
+describe('low-confidence OCR hint (Task 9)', () => {
+  it('applies the dotted-underline class + tooltip when source is ocr and confidence < 0.6', () => {
+    useObjectsStore.getState().hydrate([textObj({ id: 'a', source: 'ocr', confidence: 0.42 })]);
+    renderLayer(false);
+    const content = screen.getByTestId('text-box-content-a');
+    expect(content.className).toContain('text-low-confidence');
+    expect(content.title).toBe('Low OCR confidence — click to correct');
+  });
+
+  it('does NOT apply the hint at or above the 0.6 threshold', () => {
+    useObjectsStore.getState().hydrate([textObj({ id: 'a', source: 'ocr', confidence: 0.6 })]);
+    renderLayer(false);
+    const content = screen.getByTestId('text-box-content-a');
+    expect(content.className).not.toContain('text-low-confidence');
+    expect(content.title).toBe('');
+  });
+
+  it('does NOT apply the hint to manual (non-OCR) text, regardless of confidence field', () => {
+    useObjectsStore.getState().hydrate([textObj({ id: 'a', source: 'manual' })]);
+    renderLayer(false);
+    const content = screen.getByTestId('text-box-content-a');
+    expect(content.className).not.toContain('text-low-confidence');
+  });
+});
+
 describe('click empty space with the text tool active', () => {
   it('creates a manual text object and focuses it for editing', () => {
     renderLayer(true);

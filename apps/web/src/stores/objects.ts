@@ -47,6 +47,10 @@ interface ObjectsState {
   /** Replace after a page-sequence op (organizer owns that undo; reset ours). */
   setFromSequence(objects: DocObject[]): void;
   add(obj: DocObject): void;
+  /** Add several objects as ONE undo step (Task 9 — a page's worth of OCR/born-digital text
+   * objects lands as a single snapshot, not one per line). Selection is cleared (no single "the
+   * new one" to focus, unlike the single-object `add`). No-op for an empty batch. */
+  addMany(objs: DocObject[]): void;
   update(id: string, patch: ObjectPatch): void;
   remove(id: string): void;
   select(id: string | null): void;
@@ -85,6 +89,17 @@ export const useObjectsStore = create<ObjectsState>((set, get) => ({
       redoStack: [],
       objects: [...s.objects, obj],
       selectedId: obj.id,
+    }));
+    markDirty();
+  },
+
+  addMany(objs) {
+    if (objs.length === 0) return;
+    set((s) => ({
+      undoStack: [...s.undoStack, s.objects].slice(-SNAPSHOT_CAP),
+      redoStack: [],
+      objects: [...s.objects, ...objs],
+      selectedId: null,
     }));
     markDirty();
   },

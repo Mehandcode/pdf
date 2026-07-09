@@ -254,9 +254,11 @@ export const entitlementsApi = {
     return request('/entitlements/me', { method: 'GET' }, EntitlementsDTOSchema);
   },
   /** Grant-before-engine metering (02-export-compare.md §4.2/§6.4). Throws `ApiError('LIMIT_EXCEEDED', …)`
-   * (403) with `details: {limit, used, resetsAt}` when the plan cap is hit. */
-  consume(metric: ConsumeRequest['metric']): Promise<ConsumeResponse> {
-    return request('/entitlements/consume', { method: 'POST', body: { metric } }, ConsumeResponseSchema);
+   * (403) with `details: {limit, used, resetsAt}` when the plan cap is hit. `count` bulk-consumes
+   * (currently only 'compress' and 'ocr' allow >1 — see `apps/api/.../entitlements/routes.ts`'s
+   * COUNTABLE_METRICS; the server rejects count>1 for other metrics). */
+  consume(metric: ConsumeRequest['metric'], count = 1): Promise<ConsumeResponse> {
+    return request('/entitlements/consume', { method: 'POST', body: { metric, count } }, ConsumeResponseSchema);
   },
 };
 
