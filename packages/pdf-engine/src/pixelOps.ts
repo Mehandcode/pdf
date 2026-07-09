@@ -86,6 +86,38 @@ function blurAxis(
   }
 }
 
+/**
+ * Rotate an RGBA buffer by a quarter-turn multiple, CLOCKWISE, returning a new buffer (input
+ * untouched; deg 0 returns the input as-is). WS3 export-bake use: a PageRasterizer bitmap is
+ * rendered with the page's /Rotate baked in (raw content rotated `r`° CW); a crop of it must be
+ * rotated (360−r)° CW back to the raw frame before being drawn onto the still-vector page, whose
+ * own /Rotate re-applies the display rotation at view time.
+ */
+export function rotateImageData(img: ImageDataLike, deg: 0 | 90 | 180 | 270): ImageDataLike {
+  if (deg === 0) return img;
+  const { width: w, height: h, data } = img;
+  const outW = deg === 180 ? w : h;
+  const outH = deg === 180 ? h : w;
+  const out = new Uint8ClampedArray(outW * outH * 4);
+  for (let oy = 0; oy < outH; oy++) {
+    for (let ox = 0; ox < outW; ox++) {
+      // Source pixel for each output pixel (inverse mapping of a CW rotation):
+      //   90:  (ix, iy) = (oy, h - 1 - ox)
+      //   180: (ix, iy) = (w - 1 - ox, h - 1 - oy)
+      //   270: (ix, iy) = (w - 1 - oy, ox)
+      const ix = deg === 90 ? oy : deg === 180 ? w - 1 - ox : w - 1 - oy;
+      const iy = deg === 90 ? h - 1 - ox : deg === 180 ? h - 1 - oy : ox;
+      const si = (iy * w + ix) * 4;
+      const di = (oy * outW + ox) * 4;
+      out[di] = data[si];
+      out[di + 1] = data[si + 1];
+      out[di + 2] = data[si + 2];
+      out[di + 3] = data[si + 3];
+    }
+  }
+  return { data: out, width: outW, height: outH };
+}
+
 /** Separable box blur (horizontal then vertical). radius <= 0 is the identity. Mutates `img`. */
 export function boxBlur(img: ImageDataLike, radius: number): ImageDataLike {
   if (radius <= 0) return img;

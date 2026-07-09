@@ -145,3 +145,63 @@ describe('ExportDialog — redaction confirm gate (WS3)', () => {
     expect(consumeMock).toHaveBeenCalledWith('export');
   });
 });
+
+describe('ExportDialog — DOCX blocked while redactions exist (WS3)', () => {
+  function docxRadio(): HTMLInputElement {
+    return screen.getByTestId('export-format-docx') as HTMLInputElement;
+  }
+
+  it('disables the DOCX option and shows the explanation when a redaction object is in scope', () => {
+    const objects: DocObject[] = [
+      { id: 'r1', type: 'redaction', page: 0, bounds: { x: 0, y: 0, width: 10, height: 10 }, fill: '#000000' },
+    ];
+    setup(objects);
+    expect(docxRadio().disabled).toBe(true);
+    expect(screen.getByTestId('export-docx-blocked').textContent).toContain('DOCX export is unavailable');
+  });
+
+  it('keeps DOCX enabled (no copy) when there are no redactions', () => {
+    setup([]);
+    expect(docxRadio().disabled).toBe(false);
+    expect(screen.queryByTestId('export-docx-blocked')).toBeNull();
+  });
+
+  it('blur objects do NOT block DOCX (blur is cosmetic)', () => {
+    const objects: DocObject[] = [
+      { id: 'b1', type: 'blur', page: 0, bounds: { x: 0, y: 0, width: 10, height: 10 }, radiusPt: 4 },
+    ];
+    setup(objects);
+    expect(docxRadio().disabled).toBe(false);
+    expect(screen.queryByTestId('export-docx-blocked')).toBeNull();
+  });
+
+  it('redactions outside the selected range do not block DOCX', () => {
+    const objects: DocObject[] = [
+      { id: 'r1', type: 'redaction', page: 1, bounds: { x: 0, y: 0, width: 10, height: 10 }, fill: '#000000' },
+    ];
+    setup(objects, 2);
+    fireEvent.click(screen.getByLabelText('Custom range'));
+    fireEvent.change(screen.getByTestId('export-range-input'), { target: { value: '1' } });
+    expect(docxRadio().disabled).toBe(false);
+    expect(screen.queryByTestId('export-docx-blocked')).toBeNull();
+  });
+
+  it('prevents submission if DOCX is somehow selected while redactions are in scope', () => {
+    // Select DOCX first (allowed — no redactions in the custom scope yet), then widen the scope to
+    // include the redaction page: the format radio disables AND Generate must refuse to run.
+    consumeMock.mockResolvedValue(undefined);
+    const objects: DocObject[] = [
+      { id: 'r1', type: 'redaction', page: 1, bounds: { x: 0, y: 0, width: 10, height: 10 }, fill: '#000000' },
+    ];
+    setup(objects, 2);
+    fireEvent.click(screen.getByLabelText('Custom range'));
+    fireEvent.change(screen.getByTestId('export-range-input'), { target: { value: '1' } });
+    fireEvent.click(docxRadio()); // DOCX legitimately selectable in this scope
+    fireEvent.change(screen.getByTestId('export-range-input'), { target: { value: '1-2' } }); // now includes the redaction page
+    expect(docxRadio().disabled).toBe(true);
+    const generate = screen.getByTestId('export-generate') as HTMLButtonElement;
+    expect(generate.disabled).toBe(true);
+    fireEvent.click(generate);
+    expect(consumeMock).not.toHaveBeenCalled();
+  });
+});

@@ -72,16 +72,20 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
     return rangeResult?.ok ? rangeResult.pages : undefined;
   }, [selectionMode, currentPage, rangeResult]);
 
-  const canGenerate =
-    dto !== null && (selectionMode !== 'custom' || (rangeResult !== null && rangeResult.ok && rangeResult.pages.length > 0));
-
   // WS3 (§4.3/§4.4): redaction is permanent on export — count regions in the CURRENT selection
-  // scope so the confirm copy ("N region(s) will be permanently redacted") is accurate.
-  const redactionCount = useMemo(() => {
-    if (format !== 'pdf') return 0;
+  // scope. Drives BOTH the PDF confirm copy ("N region(s) will be permanently redacted") and the
+  // DOCX lockout: DOCX rebuilds the document from extracted text, which would silently BYPASS the
+  // redaction bake, so it must be unavailable while redactions are in scope. Blur does not block
+  // DOCX (blur is cosmetic and honest about it).
+  const redactionsInScope = useMemo(() => {
     const scoped = selection === undefined ? null : new Set(selection);
     return objects.filter((o) => o.type === 'redaction' && (scoped === null || scoped.has(o.page))).length;
-  }, [format, objects, selection]);
+  }, [objects, selection]);
+
+  const canGenerate =
+    dto !== null &&
+    (selectionMode !== 'custom' || (rangeResult !== null && rangeResult.ok && rangeResult.pages.length > 0)) &&
+    !(format === 'docx' && redactionsInScope > 0);
 
   const meter = useMemo(() => {
     if (!entitlements) return null;
@@ -185,13 +189,14 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
       void runEngine();
       return;
     }
-    // WS3: redaction is permanent on export — confirm before spending the grant.
-    if (redactionCount > 0) {
-      setStep({ kind: 'confirm-redaction', count: redactionCount });
+    // WS3: redaction is permanent on export — confirm before spending the grant. (Only PDF can
+    // reach here with redactions in scope; canGenerate blocks DOCX in that state.)
+    if (format === 'pdf' && redactionsInScope > 0) {
+      setStep({ kind: 'confirm-redaction', count: redactionsInScope });
       return;
     }
     proceedToGrant();
-  }, [canGenerate, dto, redactionCount, runEngine, proceedToGrant]);
+  }, [canGenerate, dto, format, redactionsInScope, runEngine, proceedToGrant]);
 
   const onConfirmRedaction = useCallback((): void => {
     proceedToGrant();
@@ -270,9 +275,21 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
                   <input type="radio" checked={format === 'pdf'} onChange={() => changeFormat('pdf')} /> PDF
                 </label>
                 <label>
-                  <input type="radio" checked={format === 'docx'} onChange={() => changeFormat('docx')} /> DOCX (text only)
+                  <input
+                    type="radio"
+                    checked={format === 'docx'}
+                    onChange={() => changeFormat('docx')}
+                    disabled={redactionsInScope > 0}
+                    data-testid="export-format-docx"
+                  />{' '}
+                  DOCX (text only)
                 </label>
               </div>
+              {redactionsInScope > 0 && (
+                <p className="muted" data-testid="export-docx-blocked">
+                  DOCX export is unavailable while redactions exist — redaction can only be applied to PDF output.
+                </p>
+              )}
             </div>
             <div className="field">
               <span>Pages</span>

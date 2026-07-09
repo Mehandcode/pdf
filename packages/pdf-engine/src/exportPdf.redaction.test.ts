@@ -43,17 +43,21 @@ function makeRegistry(bytesByDoc: Record<string, Uint8Array>): DocumentRegistry 
 }
 
 /** Deterministic synthetic rasterizer: reads only page geometry from the real bytes (via pdf-lib),
- * then fabricates a blank white bitmap sized from the requested dpi. It never actually rasterizes
+ * then fabricates a blank white bitmap sized from the requested dpi. Rotation-aware exactly like
+ * the real pdf.js viewport: a page whose effective /Rotate is 90/270 reports SWAPPED widthPt/
+ * heightPt and a correspondingly-swapped bitmap (rotation "baked in"). It never rasterizes actual
  * pixel content — proving the safety properties under test don't depend on pixel fidelity. */
 const fakeRasterize: PageRasterizer = async (pdfBytes, pageIndex, dpi) => {
   const doc = await PDFDocument.load(pdfBytes);
   const page = doc.getPage(pageIndex);
-  const { width, height } = page.getSize();
+  const { width, height } = page.getSize(); // unrotated MediaBox dims
+  const rot = ((page.getRotation().angle % 360) + 360) % 360;
+  const [widthPt, heightPt] = rot === 90 || rot === 270 ? [height, width] : [width, height];
   const scale = dpi / 72;
-  const w = Math.max(1, Math.round(width * scale));
-  const h = Math.max(1, Math.round(height * scale));
+  const w = Math.max(1, Math.round(widthPt * scale));
+  const h = Math.max(1, Math.round(heightPt * scale));
   const data = new Uint8ClampedArray(w * h * 4).fill(255);
-  return { img: { width: w, height: h, data }, widthPt: width, heightPt: height };
+  return { img: { width: w, height: h, data }, widthPt, heightPt };
 };
 
 async function makeSourcePdfWithText(): Promise<Uint8Array> {
@@ -213,6 +217,87 @@ describe('exportPdf — redaction bake (★ safety test)', () => {
     const strings = content.items.map((i) => ('str' in i ? i.str : '')).join(' ');
     expect(strings).toContain('Exemption 5');
     await pdfjsDoc.destroy();
+  });
+
+  it('redacts a 90°-rotated page: swapped output dims, zero text items, hex-clean bytes', async () => {
+    // Organizer-rotated page (PageRef.rotation=90 on a 300x400 source). The replacement page is
+    // built at the RENDERED orientation with Rotate=0 (deliberate architect-approved amendment),
+    // so the exported page must be 400x300/Rotate=0 — and the original text must be gone both from
+    // getTextContent() and from every decoded stream (hex form included).
+    const bytesA = await makeSourcePdfWithText(); // page 0 carries PRIVILEGED-4213
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 90 }];
+    const objects: DocObject[] = [
+      // Bounds stay in the RAW (unrotated) frame per §5.2.1 — same rect that covers the text at rotation 0.
+      { id: makeId(), type: 'redaction', page: 0, bounds: { x: 15, y: 295, width: 160, height: 24 }, fill: '#000000' },
+    ];
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, docMetadata: {}, rasterize: fakeRasterize });
+    const bytes = await blobToBytes(blob);
+
+    const out = await PDFDocument.load(bytes);
+    const outPage = out.getPage(0);
+    expect(outPage.getSize()).toEqual({ width: 400, height: 300 }); // rendered orientation
+    expect(outPage.getRotation().angle % 360).toBe(0); // Rotate=0 replacement page
+    const xobjects = outPage.node.Resources()?.lookup(PDFName.of('XObject'), PDFDict);
+    expect(xobjects!.keys().length).toBe(1);
+
+    const pdfjsDoc = await getPdfjsDoc(bytes);
+    const p = await pdfjsDoc.getPage(1);
+    expect((await p.getTextContent()).items.length).toBe(0);
+    await pdfjsDoc.destroy();
+
+    const hexEncoded = Buffer.from('PRIVILEGED-4213', 'latin1').toString('hex').toUpperCase();
+    let foundHex = false;
+    for (const [, obj] of out.context.enumerateIndirectObjects()) {
+      const withContentsString = obj as { getContentsString?: () => string };
+      if (typeof withContentsString.getContentsString === 'function') {
+        if (withContentsString.getContentsString().toUpperCase().includes(hexEncoded)) foundHex = true;
+      }
+    }
+    expect(foundHex).toBe(false);
+  });
+
+  it('handles BOTH a blur and a redaction on the same page: flattened, text unrecoverable, blur overlay purged', async () => {
+    // Proves the blur-overlay-then-flatten + GC path end-to-end: the blur pass draws its bitmap
+    // overlay first, then the redaction pass flattens the whole page — including our own blur
+    // overlay ("redaction must destroy our own overlays too", §7 invariant).
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 400]);
+    const font = await doc.embedFont('Helvetica');
+    page.drawText('DOUBLE-COVERED-7', { x: 20, y: 300, size: 14, font, color: rgb(0, 0, 0) });
+    const bytesA = await doc.save();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [
+      { id: makeId(), type: 'blur', page: 0, bounds: { x: 15, y: 295, width: 160, height: 24 }, radiusPt: 6 },
+      { id: makeId(), type: 'redaction', page: 0, bounds: { x: 10, y: 290, width: 180, height: 34 }, fill: '#000000' },
+    ];
+
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, docMetadata: {}, rasterize: fakeRasterize });
+    const bytes = await blobToBytes(blob);
+
+    const pdfjsDoc = await getPdfjsDoc(bytes);
+    const p = await pdfjsDoc.getPage(1);
+    expect((await p.getTextContent()).items.length).toBe(0);
+    await pdfjsDoc.destroy();
+
+    const out = await PDFDocument.load(bytes);
+    const resources = out.getPage(0).node.Resources();
+    // Exactly ONE image XObject: the full-page flatten. The blur pass's own overlay PNG must have
+    // been swept by the GC along with the original page content.
+    const xobjects = resources?.lookup(PDFName.of('XObject'), PDFDict);
+    expect(xobjects!.keys().length).toBe(1);
+    expect(resources?.lookup(PDFName.of('Font'), PDFDict).keys().length).toBe(0);
+
+    const hexEncoded = Buffer.from('DOUBLE-COVERED-7', 'latin1').toString('hex').toUpperCase();
+    let foundHex = false;
+    for (const [, obj] of out.context.enumerateIndirectObjects()) {
+      const withContentsString = obj as { getContentsString?: () => string };
+      if (typeof withContentsString.getContentsString === 'function') {
+        if (withContentsString.getContentsString().toUpperCase().includes(hexEncoded)) foundHex = true;
+      }
+    }
+    expect(foundHex).toBe(false);
   });
 });
 

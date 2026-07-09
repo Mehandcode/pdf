@@ -29,11 +29,11 @@ import {
   type PDFRef,
 } from 'pdf-lib';
 import type { Annotation, BlurRegion, DocObject, ImageObject, PageRef, Pt, RedactionRegion } from '@pdfsuite/shared';
-import { boundsToPx, clampDpi } from './bakeGeometry';
+import { boundsToPx, clampDpi, clampRectToPage, normalizePageRotation } from './bakeGeometry';
 import type { DocumentRegistry } from './docSource';
 import { ExportError } from './errors';
 import { planSelection } from './planSelection';
-import { applyRedactionFill, boxBlur } from './pixelOps';
+import { applyRedactionFill, boxBlur, rotateImageData } from './pixelOps';
 import { pruneUnreachableObjects } from './pdfGc';
 import { encodePng } from './pngEncode';
 import { cropImageData, type RenderedPage } from './rasterizePage';
@@ -457,23 +457,27 @@ export async function exportPdf(input: ExportPdfInput): Promise<Blob> {
     for (const { outIdx, regions } of blurPages) {
       const rendered = await rasterize!(snapshot, outIdx, dpi);
       const page = outPages[outIdx];
-      const scale = dpi / 72;
+      // Effective page rotation is baked into the rendered bitmap by the pdf.js viewport; region
+      // bounds stay in the raw (unrotated) frame. Unrotated page dims: swap rendered dims for 90/270.
+      const rotation = normalizePageRotation(page.getRotation().angle);
+      const swap = rotation === 90 || rotation === 270;
+      const pageWpt = swap ? rendered.heightPt : rendered.widthPt;
+      const pageHpt = swap ? rendered.widthPt : rendered.heightPt;
       for (const region of regions) {
-        const rectPx = boundsToPx(region.bounds, rendered.heightPt, dpi, rendered.img.width, rendered.img.height);
+        // Clamp in POINT space first so the crop (rendered frame) and the vector draw-back (raw
+        // frame) describe exactly the same region regardless of rotation.
+        const clamped = clampRectToPage(region.bounds, pageWpt, pageHpt);
+        if (clamped.width <= 0 || clamped.height <= 0) continue;
+        const rectPx = boundsToPx(clamped, pageWpt, pageHpt, rotation, dpi, rendered.img.width, rendered.img.height);
         if (rectPx.width <= 0 || rectPx.height <= 0) continue;
         const cropped = cropImageData(rendered.img, rectPx.x, rectPx.y, rectPx.width, rectPx.height);
         boxBlur(cropped, Math.round((region.radiusPt * dpi) / 72));
-        const embedded = await out.embedPng(encodePng(cropped));
-        // Draw back in the page's OWN (raw, unrotated) frame — the same frame `region.bounds` is
-        // already in — using the clamped px rect's own extent (handles partial off-page regions).
-        const wPt = rectPx.width / scale;
-        const hPt = rectPx.height / scale;
-        page.drawImage(embedded, {
-          x: rectPx.x / scale,
-          y: rendered.heightPt - rectPx.y / scale - hPt,
-          width: wPt,
-          height: hPt,
-        });
+        // The crop is in RENDERED orientation (rotation baked in); rotate it back to the raw frame
+        // before drawing — the page's own /Rotate re-applies the display rotation at view time.
+        const rawFrame = rotateImageData(cropped, ((360 - rotation) % 360) as 0 | 90 | 180 | 270);
+        const embedded = await out.embedPng(encodePng(rawFrame));
+        // Draw back in the page's OWN (raw, unrotated) frame at the pt-space clamped region.
+        page.drawImage(embedded, { x: clamped.x, y: clamped.y, width: clamped.width, height: clamped.height });
       }
       done += 1;
       onProgress?.({ phase: 'bake-blur', done, total: blurPages.length });
@@ -496,7 +500,15 @@ export async function exportPdf(input: ExportPdfInput): Promise<Blob> {
     for (const { outIdx, regions } of redactionPages) {
       const rendered = await rasterize!(snapshot, outIdx, dpi);
       const scale = dpi / 72;
-      const rectsPx = regions.map((r) => boundsToPx(r.bounds, rendered.heightPt, dpi, rendered.img.width, rendered.img.height));
+      // Rotation-aware bounds mapping: fills happen in the RENDERED frame (same frame as the
+      // bitmap and the replacement page), while region bounds are stored in the raw frame.
+      const rotation = normalizePageRotation(outPages[outIdx].getRotation().angle);
+      const swap = rotation === 90 || rotation === 270;
+      const pageWpt = swap ? rendered.heightPt : rendered.widthPt;
+      const pageHpt = swap ? rendered.widthPt : rendered.heightPt;
+      const rectsPx = regions.map((r) =>
+        boundsToPx(r.bounds, pageWpt, pageHpt, rotation, dpi, rendered.img.width, rendered.img.height),
+      );
       for (let i = 0; i < regions.length; i++) {
         if (rectsPx[i].width <= 0 || rectsPx[i].height <= 0) continue;
         applyRedactionFill(rendered.img, [rectsPx[i]], regions[i].fill);
@@ -504,10 +516,13 @@ export async function exportPdf(input: ExportPdfInput): Promise<Blob> {
       const embedded = await out.embedPng(encodePng(rendered.img));
 
       // Replace the whole page with a single flattened image (Option C — redaction destroys the
-      // ENTIRE page's vector/text content, not just the marked pixels). The replacement page uses
-      // Rotate=0 with a box sized to the RENDERED (rotation-aware) visual dimensions — the only
-      // choice consistent with the injected `rasterize` contract, which already bakes the source
-      // page's effective rotation into the bitmap (see bakeGeometry.ts's rotation-scope note).
+      // ENTIRE page's vector/text content, not just the marked pixels).
+      // DELIBERATE AMENDMENT (architect-approved): the replacement page is built at the RENDERED
+      // orientation with Rotate=0 — i.e. a 90°-rotated 300x400 source page becomes a 400x300
+      // Rotate=0 page containing the already-rotated full-page image. Visually identical to
+      // preserving the original box+/Rotate, and the only choice consistent with the injected
+      // `rasterize` contract, which always bakes the effective rotation into the bitmap. Do not
+      // "fix" this to carry the original Rotate forward.
       out.removePage(outIdx);
       const newPage = out.insertPage(outIdx, [rendered.widthPt, rendered.heightPt]);
       newPage.drawImage(embedded, { x: 0, y: 0, width: rendered.widthPt, height: rendered.heightPt });
