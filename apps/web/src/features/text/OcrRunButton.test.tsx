@@ -156,12 +156,9 @@ describe('OcrRunButton — metering order (Task 9)', () => {
     }
   });
 
-  it('a zero-page run (empty project) never calls consume', async () => {
+  it('"OCR all pages" is disabled on an empty project (the hook-level empty-list guard is covered in useOcr.test.ts)', () => {
     setup(0);
-    fireEvent.click(screen.getByTestId('ocr-run-all'));
-    await new Promise((r) => setTimeout(r, 0));
-    expect(consumeMock).not.toHaveBeenCalled();
-    expect(useObjectsStore.getState().objects).toHaveLength(0);
+    expect((screen.getByTestId('ocr-run-all') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('LIMIT_EXCEEDED shows the upsell and adds nothing — including born-digital objects from the same run', async () => {

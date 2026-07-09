@@ -5,7 +5,7 @@
 // grant-before-engine ordering (03-editor-expansion.md §4.4), but detection runs BEFORE the grant
 // check — only scanned pages are metered, so the page count consumed can be smaller than (or
 // zero, if every requested page is born-digital) the page count requested.
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildTextObjectsFromOcr,
   classifyPage,
@@ -21,10 +21,18 @@ import { ApiError, entitlementsApi } from '../../api/client';
 import type { EngineContext } from '../../engine/EngineContext';
 import { useAnnotationsStore } from '../../stores/annotations';
 import { useObjectsStore } from '../../stores/objects';
+import { useProjectStore } from '../../stores/project';
 import { createTesseractWorker, type OcrLoadProgress } from './ocrAssets';
 
 /** Page raster DPI fed to Tesseract — matches the design spec's fixed OCR DPI. */
 const RENDER_DPI = 200;
+
+/** `ConsumeRequestSchema` (shared/api.ts) caps a single consume request's `count` at 500, but a
+ * premium project can hold up to 2000 pages (PLAN_LIMITS.premium.maxPages) — so an "OCR all
+ * pages" grant is issued as sequential chunks of at most this size, ALL before any engine work
+ * runs. (With today's plans a free user's first chunk already exceeds the 10-page cap and fails
+ * upfront, and premium is unlimited, so chunking never partially burns quota in practice.) */
+const CONSUME_MAX_COUNT = 500;
 
 const BORN_DIGITAL_FONT_MIN_PT = 4;
 const BORN_DIGITAL_FONT_MAX_PT = 400;
@@ -56,6 +64,9 @@ export interface UseOcrResult {
   progress: OcrProgress | null;
   upsell: OcrUpsell | null;
   error: string | null;
+  /** Non-error informational message (currently: a cancel landed after quota was consumed but
+   * before any page was recognized — the user should know those credits were spent). */
+  notice: string | null;
   /** Runs OCR (or the born-digital fast path) over the given 0-based page indexes (indexes into
    * the project's `pages[]`, i.e. `annotation.page`/`object.page` space). No-op while already
    * running or for an empty list. */
@@ -63,6 +74,7 @@ export interface UseOcrResult {
   cancel(): void;
   dismissUpsell(): void;
   dismissError(): void;
+  dismissNotice(): void;
 }
 
 function mean(values: readonly number[]): number {
@@ -144,25 +156,49 @@ export function useOcr(opts: UseOcrOptions = {}): UseOcrResult {
   const [progress, setProgress] = useState<OcrProgress | null>(null);
   const [upsell, setUpsell] = useState<OcrUpsell | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const createOcrWorker = opts.createOcrWorker ?? createTesseractWorker;
+
+  // Fix review Important 1(a): an in-flight run must not outlive this hook's host component —
+  // navigating away from the editor (unmount) aborts the run, so an orphaned async continuation
+  // can never write into whatever project gets loaded next.
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    [],
+  );
 
   const cancel = useCallback((): void => {
     abortRef.current?.abort();
   }, []);
   const dismissUpsell = useCallback((): void => setUpsell(null), []);
   const dismissError = useCallback((): void => setError(null), []);
+  const dismissNotice = useCallback((): void => setNotice(null), []);
 
   const runPageOcr = useCallback(
     async (engine: EngineContext, pageIndexes: number[]): Promise<void> => {
       if (running || pageIndexes.length === 0) return;
       setError(null);
       setUpsell(null);
+      setNotice(null);
       setRunning(true);
       setProgress(null);
       const controller = new AbortController();
       abortRef.current = controller;
+
+      // Fix review Important 1(b): pin the project this run belongs to. Every store write below
+      // re-checks it — if the user switched projects mid-run (the objects store now holds a
+      // DIFFERENT project's objects), the write is skipped and the run ends, never leaking one
+      // project's OCR output into another.
+      const projectIdAtStart = useProjectStore.getState().current?.id ?? null;
+      const projectUnchanged = (): boolean => (useProjectStore.getState().current?.id ?? null) === projectIdAtStart;
+
+      // Fix review Important 2: consumed-vs-recognized accounting for the post-cancel notice.
+      let consumedPages = 0;
+      let recognizedPages = 0;
 
       try {
         const refs = useAnnotationsStore.getState().pages;
@@ -192,13 +228,26 @@ export function useOcr(opts: UseOcrOptions = {}): UseOcrResult {
           }
         }
 
+        // Fix review Important 2(a): a cancel that landed during detection stops the run BEFORE
+        // any quota is consumed — nothing metered, nothing added.
+        if (controller.signal.aborted) return;
+
         // 2. Meter only the scanned pages — skip consume entirely if there are none. On
         // LIMIT_EXCEEDED/PLAN_REQUIRED, show the upsell and add NOTHING for this run (including
         // any born-digital objects already computed above) so a partially-permitted batch never
         // leaves the project in a half-imported state.
+        //
+        // Fix review Important 3: ConsumeRequestSchema caps count at 500 per request, so the
+        // grant is issued in sequential <=500 chunks (see CONSUME_MAX_COUNT), all before any
+        // engine work — an "OCR all pages" on a 2000-page premium doc must not dead-end on
+        // request validation.
         if (scanned.length > 0) {
           try {
-            await entitlementsApi.consume('ocr', scanned.length);
+            for (let granted = 0; granted < scanned.length; granted += CONSUME_MAX_COUNT) {
+              const count = Math.min(CONSUME_MAX_COUNT, scanned.length - granted);
+              await entitlementsApi.consume('ocr', count);
+              consumedPages += count;
+            }
           } catch (err) {
             if (err instanceof ApiError && (err.code === 'LIMIT_EXCEEDED' || err.code === 'PLAN_REQUIRED')) {
               const details = err.details as { limit?: number; used?: number; resetsAt?: string } | undefined;
@@ -209,6 +258,12 @@ export function useOcr(opts: UseOcrOptions = {}): UseOcrResult {
           }
         }
 
+        // Fix review Important 2(b): if the abort landed while consume was in flight, add nothing
+        // afterward (the notice in `finally` tells the user the credits were already spent).
+        if (controller.signal.aborted) return;
+
+        // Fix review Important 1(b): project switched mid-run -> skip the write, end the run.
+        if (!projectUnchanged()) return;
         if (bornDigitalObjects.length > 0) useObjectsStore.getState().addMany(bornDigitalObjects);
 
         // 3. Scanned pages: rasterize the SOURCE page at a fixed OCR DPI and run real Tesseract,
@@ -233,16 +288,29 @@ export function useOcr(opts: UseOcrOptions = {}): UseOcrResult {
             renderScale: RENDER_DPI / 72,
             pageHeightPt: rendered.heightPt,
           });
+          // Fix review Important 1(b): project switched mid-run -> skip the write, end the run
+          // (pages already recognized into the ORIGINAL project stay — same keep-completed-work
+          // semantics as cancel).
+          if (!projectUnchanged()) return;
           if (pageObjects.length > 0) useObjectsStore.getState().addMany(pageObjects);
+          recognizedPages += 1;
           setProgress({ scannedPageDone: i + 1, scannedPageTotal: scanned.length, pageFraction: 1 });
         }
       } catch (err) {
         if (err instanceof ExportError && err.code === 'CANCELLED') {
           // Cancelled — silently stop, no error banner (mirrors CompressPdfDialog's cancel path).
+          // Completed work is kept (born-digital objects and already-recognized pages stay).
         } else {
           setError(err instanceof Error ? err.message : 'OCR failed.');
         }
       } finally {
+        // Fix review Important 2: quota was consumed but the run was cancelled before ANY scanned
+        // page finished — don't be silent about the spent credits.
+        if (controller.signal.aborted && consumedPages > 0 && recognizedPages === 0) {
+          setNotice(
+            `OCR cancelled — no pages were recognized, but ${consumedPages} OCR page credit${consumedPages === 1 ? '' : 's'} had already been used.`,
+          );
+        }
         setRunning(false);
         setProgress(null);
         abortRef.current = null;
@@ -251,5 +319,5 @@ export function useOcr(opts: UseOcrOptions = {}): UseOcrResult {
     [running, createOcrWorker],
   );
 
-  return { running, progress, upsell, error, runPageOcr, cancel, dismissUpsell, dismissError };
+  return { running, progress, upsell, error, notice, runPageOcr, cancel, dismissUpsell, dismissError, dismissNotice };
 }

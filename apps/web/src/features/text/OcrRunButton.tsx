@@ -19,7 +19,7 @@ export function OcrRunButton({ engine, entitlements }: OcrRunButtonProps): JSX.E
   const navigate = useNavigate();
   const currentPage = useViewerStore((s) => s.currentPage);
   const pageCount = useAnnotationsStore((s) => s.pages.length);
-  const { running, progress, upsell, error, runPageOcr, cancel, dismissUpsell, dismissError } = useOcr();
+  const { running, progress, upsell, error, notice, runPageOcr, cancel, dismissUpsell, dismissError, dismissNotice } = useOcr();
 
   const meter = (() => {
     if (!entitlements) return null;
@@ -97,6 +97,15 @@ export function OcrRunButton({ engine, entitlements }: OcrRunButtonProps): JSX.E
         <span className="alert-error" role="alert" data-testid="ocr-error">
           {error}
           <button type="button" className="btn btn-small" onClick={dismissError} title="Dismiss this error.">
+            Dismiss
+          </button>
+        </span>
+      )}
+
+      {notice && (
+        <span className="muted" role="status" data-testid="ocr-notice">
+          {notice}
+          <button type="button" className="btn btn-small" onClick={dismissNotice} title="Dismiss this notice.">
             Dismiss
           </button>
         </span>
