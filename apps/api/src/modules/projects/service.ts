@@ -1,7 +1,7 @@
 // Project CRUD, Save/Save-As/autosave/revisions business logic (foundation §5.3 projects,
 // §4.5/§4.6 referential rules, §7.2 enforcement). Ownership is enforced on every query
 // (`owner_id = ownerId`); missing-or-not-owned always resolves to NOT_FOUND (§5.4).
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { and, count, desc, eq, notInArray } from 'drizzle-orm';
 import type {
   Annotation,
@@ -370,6 +370,10 @@ export async function copyProject(
       .select()
       .from(projectDocuments)
       .where(eq(projectDocuments.projectId, projectId));
+    const sourceAssets = await tx
+      .select()
+      .from(projectAssets)
+      .where(eq(projectAssets.projectId, projectId));
 
     const [copyRow] = await tx
       .insert(projects)
@@ -391,8 +395,49 @@ export async function copyProject(
       );
     }
 
+    // project_assets rows are project-scoped (§ ownership), so a copy must get its own rows —
+    // otherwise asset content 404s under the new project id and every subsequent save 400s
+    // (checkObjectsValid validates image-object asset refs against the copy's own asset id set,
+    // which would otherwise be empty). Remap every image object's assetId/processedAssetId to
+    // the newly-minted ids.
+    let copiedObjects = source.objects;
+    if (sourceAssets.length > 0) {
+      const idMap = new Map<string, string>();
+      const newAssetRows = sourceAssets.map((a) => {
+        const newId = randomUUID();
+        idMap.set(a.id, newId);
+        return {
+          id: newId,
+          projectId: copyRow.id,
+          mime: a.mime,
+          sizeBytes: a.sizeBytes,
+          sha256: a.sha256,
+          width: a.width,
+          height: a.height,
+          content: a.content,
+        };
+      });
+      await tx.insert(projectAssets).values(newAssetRows);
+
+      copiedObjects = source.objects.map((o) => {
+        if (o.type !== 'image') return o;
+        const remapped: DocObject = {
+          ...o,
+          asset: { ...o.asset, assetId: idMap.get(o.asset.assetId) ?? o.asset.assetId },
+        };
+        if (o.processedAssetId) {
+          remapped.processedAssetId = idMap.get(o.processedAssetId) ?? o.processedAssetId;
+        }
+        return remapped;
+      });
+
+      if (copiedObjects !== source.objects) {
+        await tx.update(projects).set({ objects: copiedObjects }).where(eq(projects.id, copyRow.id));
+      }
+    }
+
     const { dtos } = await fetchProjectDocuments(tx, copyRow.id);
-    return toProjectDTO(copyRow, dtos);
+    return toProjectDTO({ ...copyRow, objects: copiedObjects }, dtos);
   });
 }
 
@@ -600,6 +645,7 @@ export async function restoreRevision(
   ownerId: string,
   projectId: string,
   revisionId: number,
+  limits: PlanLimits,
 ): Promise<ProjectDTO> {
   return db.transaction(async (tx) => {
     await requireOwnedProject(tx, ownerId, projectId);
@@ -614,6 +660,14 @@ export async function restoreRevision(
     }
     const revision = rows[0];
     const payload = revision.payload;
+
+    // Same-project restore, so this is structurally safe re: asset ownership (unlike copyProject,
+    // no cross-project asset ids can leak in) — but a revision can still predate a plan downgrade
+    // (premium features now forbidden) or reference an asset since deleted, so it needs the same
+    // validation saveProject applies before writing it back as the live project state.
+    const { pageCounts } = await fetchProjectDocuments(tx, projectId);
+    const assetIds = await projectAssetIds(tx, projectId);
+    validatePayloadAgainstLimits(payload, limits, pageCounts, assetIds);
 
     const [updated] = await tx
       .update(projects)

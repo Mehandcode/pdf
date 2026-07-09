@@ -215,6 +215,9 @@ export async function projectsRoutes(app: FastifyInstance): Promise<void> {
       if (!filePart) {
         throw new ApiError('VALIDATION', 'An "asset" file part is required.');
       }
+      if (filePart.fieldname !== 'asset') {
+        throw new ApiError('VALIDATION', 'The file part must use the "asset" field name.');
+      }
       const bytes = await filePart.toBuffer();
       const asset = await createAsset(app.db, request.user!.id, id, { bytes });
       reply.status(201).send({ asset });
@@ -299,7 +302,14 @@ export async function projectsRoutes(app: FastifyInstance): Promise<void> {
       preHandler: [requireAuth],
     },
     async (request, reply) => {
-      const dto = await restoreRevision(app.db, request.user!.id, request.params.id, request.params.revId);
+      const entitlements = await resolveEntitlements(app.db, request.user!.id);
+      const dto = await restoreRevision(
+        app.db,
+        request.user!.id,
+        request.params.id,
+        request.params.revId,
+        entitlements.limits,
+      );
       reply.status(200).send(dto);
     },
   );
