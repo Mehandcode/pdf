@@ -56,9 +56,15 @@ export const SaveProjectRequestSchema = ProjectPayloadSchema.extend({
 });
 export type SaveProjectRequest = z.infer<typeof SaveProjectRequestSchema>;
 
+/** Single source of truth for the max `count` a single `consume` request may carry (mirrored by
+ * `ConsumeRequestSchema` below). Callers that need to request more than this in one metered
+ * action (e.g. an "OCR all pages" run on a >500-page premium project) must chunk into sequential
+ * requests of at most this size — see `apps/web/src/features/text/useOcr.ts`. */
+export const CONSUME_MAX_COUNT = 500;
+
 export const ConsumeRequestSchema = z.object({
   metric: z.enum(['export', 'comparison', 'compress', 'ocr']),
-  count: z.number().int().min(1).max(500).default(1),
+  count: z.number().int().min(1).max(CONSUME_MAX_COUNT).default(1),
 });
 export type ConsumeRequest = z.infer<typeof ConsumeRequestSchema>;
 

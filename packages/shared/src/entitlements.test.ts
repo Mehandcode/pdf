@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PLAN_LIMITS, TOOL_PLAN_MAP, FEATURE_PLAN_MAP, EntitlementsDTOSchema, PremiumFeatureSchema } from './entitlements';
 import { ToolIdSchema } from './annotations';
-import { ConsumeRequestSchema } from './api';
+import { CONSUME_MAX_COUNT, ConsumeRequestSchema } from './api';
 
 describe('PLAN_LIMITS', () => {
   it('has exactly free and premium plans', () => {
@@ -150,6 +150,11 @@ describe('ConsumeRequestSchema (shared/api.ts)', () => {
     expect(ConsumeRequestSchema.safeParse({ metric: 'ocr', count: 0 }).success).toBe(false);
     expect(ConsumeRequestSchema.safeParse({ metric: 'ocr', count: 1.5 }).success).toBe(false);
     expect(ConsumeRequestSchema.safeParse({ metric: 'ocr', count: 501 }).success).toBe(false);
+  });
+
+  it('caps count at exactly CONSUME_MAX_COUNT (single source of truth for chunked-consume callers)', () => {
+    expect(ConsumeRequestSchema.safeParse({ metric: 'ocr', count: CONSUME_MAX_COUNT }).success).toBe(true);
+    expect(ConsumeRequestSchema.safeParse({ metric: 'ocr', count: CONSUME_MAX_COUNT + 1 }).success).toBe(false);
   });
 
   it('still rejects an unknown metric', () => {
