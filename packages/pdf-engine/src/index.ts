@@ -28,3 +28,6 @@ export * from './textDiff';
 export * from './rasterCompare';
 export * from './fontMap';
 export * from './exportText';
+export * from './textSourceDetect';
+export * from './ocrGeometry';
+export * from './ocr';
