@@ -5,7 +5,9 @@
 import { Fragment } from 'react';
 import type { PremiumFeature, ToolId } from '@pdfsuite/shared';
 import { useAnnotationsStore, type StyleToolId } from '../../stores/annotations';
+import { useObjectsStore } from '../../stores/objects';
 import { useViewerStore, type ActiveTool } from '../../stores/viewer';
+import { TextPropertiesPanel } from '../text/TextPropertiesPanel';
 import { ImageToolControls } from './ImageToolControls';
 
 /** WS3 — the region tools, their icon/mnemonic and a one-sentence tooltip (honest-copy §4.4). */
@@ -81,6 +83,13 @@ export function AnnotateToolbar({
   const redo = useAnnotationsStore((s) => s.redo);
   const applyCommand = useAnnotationsStore((s) => s.applyCommand);
 
+  // Task 7 — the text-properties panel is keyed off SELECTION (any text object), not the active
+  // tool, per 03-editor-expansion.md §4.4.
+  const objects = useObjectsStore((s) => s.objects);
+  const selectedObjectId = useObjectsStore((s) => s.selectedId);
+  const selectedObject = objects.find((o) => o.id === selectedObjectId);
+  const selectedTextObject = selectedObject?.type === 'text' ? selectedObject : null;
+
   const pageAnnotations = annotations.filter((a) => a.page === currentPage);
 
   const isLocked = (tool: ToolId): boolean => allowedTools !== null && !allowedTools.includes(tool);
@@ -116,7 +125,12 @@ export function AnnotateToolbar({
   };
 
   const styleTool: StyleToolId | null =
-    activeTool !== 'select' && activeTool !== 'eraser' && activeTool !== 'image' && activeTool !== 'blur' && activeTool !== 'redaction'
+    activeTool !== 'select' &&
+    activeTool !== 'eraser' &&
+    activeTool !== 'image' &&
+    activeTool !== 'blur' &&
+    activeTool !== 'redaction' &&
+    activeTool !== 'text'
       ? activeTool
       : null;
   const style = styleTool ? toolStyles[styleTool] : null;
@@ -137,8 +151,10 @@ export function AnnotateToolbar({
       aria-label={`${label}${locked ? ' (premium)' : ''}`}
       title={`${tooltip ?? `${label} (${keyHint})`}${locked ? ' — Premium plan required' : ''}`}
       onClick={() => {
-        // 'highlight'/'image' are web-only modes (not payload ToolIds) — never gated, set directly.
-        if (id === 'select' || id === 'eraser' || id === 'highlight' || id === 'image') setActiveTool(id);
+        // 'highlight'/'image'/'text' are web-only modes (not payload ToolIds) — never gated, set
+        // directly. 'text' (Add OCR text) is a free-plan tool per §4.1 (drives conversion), unlike
+        // blur/redaction which are premium-gated below.
+        if (id === 'select' || id === 'eraser' || id === 'highlight' || id === 'image' || id === 'text') setActiveTool(id);
         else if (id === 'blur' || id === 'redaction') pickFeatureTool(id);
         else pickTool(id);
       }}
@@ -165,6 +181,7 @@ export function AnnotateToolbar({
       ))}
       {toolButton('eraser', 'Eraser', '⌫', 'E')}
       {toolButton('image', 'Insert image', '🖼', 'I')}
+      {toolButton('text', 'Add OCR text', '🔤', 'O', false, 'Adds an editable OCR text box — free-plan tool.')}
 
       <span className="toolbar-sep" aria-hidden="true" />
 
@@ -264,6 +281,8 @@ export function AnnotateToolbar({
           {REGION_HINTS[activeTool]}
         </span>
       )}
+
+      {selectedTextObject && <TextPropertiesPanel object={selectedTextObject} />}
 
       <span className="navbar-spacer" />
 

@@ -62,7 +62,12 @@ export function ObjectLayer({ pageIndex, pageSize, viewport, cssWidth, cssHeight
   // Live preview for a brand-new region being dragged out (not in the store until pointer-up).
   const [creating, setCreating] = useState<{ type: 'blur' | 'redaction'; bounds: RectPts } | null>(null);
 
-  const pageObjects = objects.filter((o) => o.page === pageIndex);
+  // Task 7 — text objects are owned exclusively by EditLayer (features/text/EditLayer.tsx), which
+  // renders/selects/moves/edits them on its own layer and only while the text tool is active.
+  // Excluding them here means ObjectLayer's hit-testing, selection border, and resize handles never
+  // apply to text objects regardless of which object-model tool (image/blur/redaction) is active,
+  // so the two layers can never fight over the same object.
+  const pageObjects = objects.filter((o) => o.page === pageIndex && o.type !== 'text');
 
   const vpPoint = useCallback((clientX: number, clientY: number): Pt => {
     const rect = wrapperRef.current?.getBoundingClientRect();

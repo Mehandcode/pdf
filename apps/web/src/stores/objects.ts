@@ -4,7 +4,7 @@
 // as they reset the per-page annotation stacks. Mutations mark the project dirty; buildPayload reads
 // `objects` live from here.
 import { create } from 'zustand';
-import type { DocObject, ImageCompression, RectPts } from '@pdfsuite/shared';
+import type { DocObject, FontFamily, ImageCompression, RectPts } from '@pdfsuite/shared';
 import { useProjectStore } from './project';
 
 const SNAPSHOT_CAP = 100;
@@ -24,6 +24,15 @@ export interface ObjectPatch {
   radiusPt?: number;
   fill?: string;
   label?: string;
+  // WS4/Task 7 — text object fields (TextObjectSchema).
+  content?: string;
+  fontFamily?: FontFamily;
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  color?: string;
+  align?: 'left' | 'center' | 'right';
+  lineHeight?: number;
 }
 
 interface ObjectsState {

@@ -1,15 +1,37 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import type { PremiumFeature } from '@pdfsuite/shared';
+import type { PremiumFeature, TextObject } from '@pdfsuite/shared';
 import { useViewerStore } from '../../stores/viewer';
 import { useAnnotationsStore } from '../../stores/annotations';
+import { useObjectsStore } from '../../stores/objects';
 import { AnnotateToolbar, type AnnotateToolbarProps } from './AnnotateToolbar';
 
 afterEach(() => {
   cleanup();
   useViewerStore.getState().reset();
   useAnnotationsStore.getState().reset();
+  useObjectsStore.getState().reset();
 });
+
+function textObj(over: Partial<TextObject> = {}): TextObject {
+  return {
+    id: 'txt1',
+    type: 'text',
+    page: 0,
+    bounds: { x: 0, y: 0, width: 160, height: 20 },
+    content: 'hi',
+    fontFamily: 'sans',
+    fontSize: 14,
+    bold: false,
+    italic: false,
+    color: '#111111',
+    align: 'left',
+    lineHeight: 1.2,
+    opacity: 1,
+    source: 'manual',
+    ...over,
+  };
+}
 
 function renderToolbar(overrides: Partial<AnnotateToolbarProps> = {}): void {
   render(
@@ -106,5 +128,52 @@ describe('AnnotateToolbar Regions (blur/redaction, WS3)', () => {
     useViewerStore.getState().setActiveTool('pen');
     renderToolbar({ premiumFeatures: ['blur', 'redaction'] });
     expect(screen.queryByTestId('region-tool-hint')).toBeNull();
+  });
+});
+
+describe('AnnotateToolbar text tool (Task 7)', () => {
+  it('activates the text tool directly — free-plan, never gated', () => {
+    renderToolbar({ allowedTools: [] }); // even with an empty allow-list, text isn't a ToolId to gate
+    screen.getByTestId('tool-text').click();
+    expect(useViewerStore.getState().activeTool).toBe('text');
+    expect(screen.getByTestId('tool-text').className).not.toContain('tool-btn-locked');
+  });
+
+  it('shows no per-tool style controls (Width/Opacity) while the text tool is active', () => {
+    useViewerStore.getState().setActiveTool('text');
+    renderToolbar();
+    expect(screen.queryByText('Width')).toBeNull();
+    expect(screen.queryByText('Opacity')).toBeNull();
+  });
+
+  it('shows the text properties panel when a text object is selected, regardless of active tool', () => {
+    useObjectsStore.getState().hydrate([textObj()]);
+    useObjectsStore.getState().select('txt1');
+    useViewerStore.getState().setActiveTool('pen');
+    renderToolbar();
+    expect(screen.getByTestId('text-properties-panel')).toBeTruthy();
+  });
+
+  it('hides the text properties panel when nothing is selected', () => {
+    useObjectsStore.getState().hydrate([textObj()]);
+    renderToolbar();
+    expect(screen.queryByTestId('text-properties-panel')).toBeNull();
+  });
+
+  it('hides the text properties panel when the selected object is not a text object', () => {
+    useObjectsStore.getState().hydrate([
+      {
+        id: 'img1',
+        type: 'image',
+        page: 0,
+        bounds: { x: 0, y: 0, width: 10, height: 10 },
+        rotation: 0,
+        opacity: 1,
+        asset: { assetId: '00000000-0000-4000-8000-000000000000', sha256: 's', mime: 'image/png', naturalWidth: 10, naturalHeight: 10 },
+      },
+    ]);
+    useObjectsStore.getState().select('img1');
+    renderToolbar();
+    expect(screen.queryByTestId('text-properties-panel')).toBeNull();
   });
 });

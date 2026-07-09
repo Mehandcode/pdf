@@ -240,8 +240,9 @@ export function EditorPage(): JSX.Element {
   const trySelectTool = useCallback(
     (tool: ActiveTool): void => {
       const vs = useViewerStore.getState();
-      // 'highlight' (rect preset) and 'image' (object mode) are web-only modes — never plan-gated.
-      if (tool === 'select' || tool === 'eraser' || tool === 'highlight' || tool === 'image') {
+      // 'highlight' (rect preset), 'image' (object mode) and 'text' (Add OCR text, free-plan per
+      // §4.1) are web-only modes — never plan-gated.
+      if (tool === 'select' || tool === 'eraser' || tool === 'highlight' || tool === 'image' || tool === 'text') {
         vs.setActiveTool(tool);
         return;
       }

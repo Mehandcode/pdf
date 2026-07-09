@@ -25,7 +25,9 @@ export const MAX_ZOOM = 8;
 // 'image' (WS2) is the web-only insert/edit-image mode owned by ObjectLayer.
 // 'blur'/'redaction' (WS3) are the region-tool modes — also owned by ObjectLayer, gated by
 // entitlements.limits.premiumFeatures rather than allowedTools (they aren't ToolIds either).
-export type ActiveTool = ToolId | 'select' | 'eraser' | 'highlight' | 'image' | 'blur' | 'redaction';
+// 'text' (WS4/Task 7) is the free-plan "Add OCR text" mode owned by EditLayer, not ObjectLayer —
+// see the comment in ObjectLayer.tsx explaining why text objects are excluded from its object list.
+export type ActiveTool = ToolId | 'select' | 'eraser' | 'highlight' | 'image' | 'blur' | 'redaction' | 'text';
 
 export interface ScrollRequest {
   page: number;

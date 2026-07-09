@@ -24,6 +24,7 @@ import { useViewerStore } from '../../stores/viewer';
 import { AnnotationLayer } from '../annotate/AnnotationLayer';
 import { ObjectLayer } from '../annotate/ObjectLayer';
 import { mergeLineFragments } from '../annotate/toolGeometry';
+import { EditLayer } from '../text/EditLayer';
 import { PageCanvas, type PageCanvasHandle } from './PageCanvas';
 import { PageWindowManager } from './PageWindowManager';
 import { TextLayer } from './TextLayer';
@@ -100,6 +101,11 @@ export const VirtualizedPageList = forwardRef<PageListHandle, VirtualizedPageLis
   // WS3 — ObjectLayer owns pointer events for all object-model tools (insert-image + the blur/
   // redaction region tools), not just Insert Image.
   const objectMode = activeTool === 'image' || activeTool === 'blur' || activeTool === 'redaction';
+  // Task 7 — EditLayer (text objects) is its own interactive mode, deliberately separate from
+  // objectMode: text objects are filtered OUT of ObjectLayer entirely (see ObjectLayer.tsx), so
+  // AnnotationLayer must also stand down while the text tool owns the page, exactly as it already
+  // stands down for markupActive/objectMode.
+  const textMode = activeTool === 'text';
   const estimate = useMemo(() => estimatePageSize(sizes), [sizes]);
 
   const sizeOf = useCallback(
@@ -414,6 +420,7 @@ export const VirtualizedPageList = forwardRef<PageListHandle, VirtualizedPageLis
           unregister={unregisterShell}
           markupActive={markupActive}
           objectMode={objectMode}
+          textMode={textMode}
         />,
       );
     }
@@ -452,6 +459,7 @@ interface PageShellProps {
   unregister(index: number): void;
   markupActive: boolean;
   objectMode: boolean;
+  textMode: boolean;
 }
 
 function PageShell({
@@ -466,6 +474,7 @@ function PageShell({
   unregister,
   markupActive,
   objectMode,
+  textMode,
 }: PageShellProps): JSX.Element {
   const elRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<PageCanvasHandle | null>(null);
@@ -558,13 +567,21 @@ function PageShell({
         cssHeight={cssH}
         interactive={objectMode}
       />
+      <EditLayer
+        pageIndex={index}
+        pageSize={size}
+        viewport={viewport ? asViewportLike(viewport) : null}
+        cssWidth={cssW}
+        cssHeight={cssH}
+        interactive={textMode}
+      />
       <AnnotationLayer
         pageIndex={index}
         pageSize={size}
         viewport={viewport ? asViewportLike(viewport) : null}
         cssWidth={cssW}
         cssHeight={cssH}
-        interactive={!markupActive && !objectMode}
+        interactive={!markupActive && !objectMode && !textMode}
       />
     </div>
   );
