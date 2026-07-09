@@ -53,7 +53,8 @@ function makeFakeRasterizer(): PageRasterizer {
     const page = doc.getPage(pageIndex);
     const { width, height } = page.getSize();
     const data = new Uint8ClampedArray(4 * 4 * 4).fill(255);
-    return { img: { width: 4, height: 4, data } as ImageDataLike, widthPt: width, heightPt: height };
+    const rotation = (((page.getRotation().angle % 360) + 360) % 360) as 0 | 90 | 180 | 270;
+    return { img: { width: 4, height: 4, data } as ImageDataLike, widthPt: width, heightPt: height, rotation };
   });
 }
 

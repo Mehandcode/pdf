@@ -224,6 +224,39 @@ describe('useOcr — project-switch write guard (fix review Important 1b)', () =
   });
 });
 
+describe('useOcr — rotation-aware OCR rendering (rotation fix)', () => {
+  it('renders a scanned page at its PageRef.rotation and threads the rendered effective rotation + raw (swapped) page dims into buildTextObjectsFromOcr', async () => {
+    // A page the user rotated 90° in the organizer (PageRef.rotation), on top of whatever the
+    // source PDF's own /Rotate is — renderPdfPageToImageData composes the two and reports the
+    // EFFECTIVE rotation actually baked into the bitmap via `rendered.rotation`.
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_ID, sourcePageIndex: 0, rotation: 90 }];
+    useAnnotationsStore.setState({ pages, annotations: [] });
+    useProjectStore.setState({ current: projectDto(PROJECT_A) });
+    extractPositionedTextMock.mockResolvedValue([]); // scanned
+    consumeMock.mockResolvedValue({ allowed: true, remaining: -1 });
+    // The effective rotation ended up 90 (swapped bitmap dims vs. the raw 612x792 page).
+    renderPdfPageToImageDataMock.mockResolvedValue({ img: fakeImg(), widthPt: 792, heightPt: 612, rotation: 90 });
+    runOcrMock.mockResolvedValue([]);
+    buildTextObjectsFromOcrMock.mockReturnValue([]);
+    const { result } = renderHook(() => useOcr());
+
+    await act(async () => {
+      await result.current.runPageOcr(fakeEngine(), [0]);
+    });
+
+    expect(renderPdfPageToImageDataMock).toHaveBeenCalledWith(expect.anything(), 0, expect.any(Number), 90);
+    expect(buildTextObjectsFromOcrMock).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({
+        page: 0,
+        pageWidthPt: 612, // swapped back to the RAW (unrotated) page width
+        pageHeightPt: 792,
+        rotation: 90,
+      }),
+    );
+  });
+});
+
 describe('useOcr — chunked consume for >500 scanned pages (fix review Important 3)', () => {
   it('1200 scanned pages consume as 500/500/200, all before any engine work', async () => {
     setPages(1200);

@@ -5,6 +5,7 @@
 // gap-width heuristic needed). No Tesseract/browser dependency — see ocr.ts for the pipeline that
 // produces `OcrWord[]` from a real OCR worker.
 import type { RectPts } from '@pdfsuite/shared';
+import type { PageRotation } from './bakeGeometry';
 
 /** One OCR word result, tesseract.js-shaped: `bbox` is in image PIXELS, TOP-LEFT origin (y grows
  * downward), matching tesseract.js's `data.words[].bbox`. `confidence` is tesseract's native 0-100
@@ -41,16 +42,63 @@ const FONT_SIZE_TO_BOX_HEIGHT_RATIO = 0.75;
 const LINE_CLUSTER_HEIGHT_RATIO = 0.4;
 const LINE_CLUSTER_MIN_PX = 2;
 
-/** Convert one tesseract-style pixel bbox (top-left origin) to a PDF-point rect (lower-left
- * origin), dividing by `renderScale` (px-per-PDF-point the source image was rendered at) and
- * flipping against `pageHeightPt`. */
-export function wordBoxToPdfRect(bbox: OcrWord['bbox'], renderScale: number, pageHeightPt: number): RectPts {
+/**
+ * Convert one tesseract-style pixel bbox (top-left origin, IN THE RENDERED BITMAP FRAME — which
+ * has the page's EFFECTIVE rotation baked in, see `renderPdfPageToImageData`) to a PDF-point rect
+ * in the RAW (unrotated, Rotate=0-reference) page frame that stored `bounds` live in (§5.2.1
+ * "stored coordinates are never rotated").
+ *
+ * `pageWidthPt`/`pageHeightPt` are the RAW (unrotated) page dimensions — same convention as
+ * `bakeGeometry.boundsToPx`. This is that function's exact INVERSE: `boundsToPx` maps a raw-frame
+ * PDF-point rect to a rotated-frame pixel rect for baking blur/redaction; this maps a
+ * rotated-frame pixel bbox (what Tesseract sees) back to a raw-frame PDF-point rect (what
+ * `TextObject.bounds` must store). The four cases mirror `boundsToPx`'s documented formulas,
+ * solved for the raw-frame variables instead of the rotated-frame ones.
+ */
+export function wordBoxToPdfRect(
+  bbox: OcrWord['bbox'],
+  renderScale: number,
+  pageWidthPt: number,
+  pageHeightPt: number,
+  rotation: PageRotation = 0,
+): RectPts {
+  // Rotated-bitmap-frame point-space values (top-left origin, pre-rotation-inverse).
   const xPt = bbox.x0 / renderScale;
-  const topPt = bbox.y0 / renderScale;
-  const widthPt = Math.max(MIN_DIM_PT, (bbox.x1 - bbox.x0) / renderScale);
-  const heightPt = Math.max(MIN_DIM_PT, (bbox.y1 - bbox.y0) / renderScale);
-  const yPt = pageHeightPt - topPt - heightPt;
-  return { x: xPt, y: yPt, width: widthPt, height: heightPt };
+  const yPtTop = bbox.y0 / renderScale;
+  const wPt = Math.max(MIN_DIM_PT, (bbox.x1 - bbox.x0) / renderScale);
+  const hPt = Math.max(MIN_DIM_PT, (bbox.y1 - bbox.y0) / renderScale);
+
+  let x: number;
+  let y: number;
+  let width: number;
+  let height: number;
+  switch (rotation) {
+    case 90:
+      y = xPt;
+      x = yPtTop;
+      height = wPt;
+      width = hPt;
+      break;
+    case 180:
+      width = wPt;
+      height = hPt;
+      x = pageWidthPt - xPt - wPt;
+      y = yPtTop;
+      break;
+    case 270:
+      height = wPt;
+      width = hPt;
+      y = pageHeightPt - xPt - wPt;
+      x = pageWidthPt - yPtTop - hPt;
+      break;
+    default:
+      x = xPt;
+      width = wPt;
+      height = hPt;
+      y = pageHeightPt - yPtTop - hPt;
+      break;
+  }
+  return { x, y, width: Math.max(MIN_DIM_PT, width), height: Math.max(MIN_DIM_PT, height) };
 }
 
 /** Estimate a font size (PDF points) from a word/line box height in pixels, clamped to a sane
@@ -98,13 +146,15 @@ interface PositionedWord {
 export function groupWordsIntoLines(
   words: readonly OcrWord[],
   renderScale: number,
+  pageWidthPt: number,
   pageHeightPt: number,
+  rotation: PageRotation = 0,
 ): OcrLine[] {
   if (words.length === 0) return [];
 
   const positioned: PositionedWord[] = words.map((word) => ({
     word,
-    rect: wordBoxToPdfRect(word.bbox, renderScale, pageHeightPt),
+    rect: wordBoxToPdfRect(word.bbox, renderScale, pageWidthPt, pageHeightPt, rotation),
     heightPx: word.bbox.y1 - word.bbox.y0,
     midYPx: (word.bbox.y0 + word.bbox.y1) / 2,
   }));

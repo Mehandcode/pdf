@@ -112,6 +112,43 @@ describe('runOcr', () => {
     const words = await runOcr({ width: 1, height: 1, data: new Uint8ClampedArray(4) }, { createWorker: async () => worker });
     expect(words).toEqual([]);
   });
+
+  it('does not produce an unhandled rejection when the fire-and-forget onAbort terminate() call itself rejects', async () => {
+    let resolveRecognize!: (r: TesseractRecognizeResultLike) => void;
+    const recognizePromise = new Promise<TesseractRecognizeResultLike>((resolve) => {
+      resolveRecognize = resolve;
+    });
+    const worker: OcrWorkerLike = {
+      recognize: async () => recognizePromise,
+      terminate: vi.fn(async () => {
+        throw new Error('terminate blew up');
+      }),
+    };
+    const controller = new AbortController();
+
+    const unhandled: unknown[] = [];
+    const onUnhandledRejection = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandledRejection);
+
+    try {
+      const runPromise = runOcr(
+        { width: 1, height: 1, data: new Uint8ClampedArray(4) },
+        { createWorker: async () => worker, signal: controller.signal },
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      controller.abort();
+      resolveRecognize(fakeResult([]));
+      await expect(runPromise).rejects.toMatchObject({ code: 'CANCELLED' });
+      // Let the rejected terminate() promise's microtask settle before asserting.
+      await new Promise((r) => setTimeout(r, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandledRejection);
+    }
+  });
 });
 
 describe('buildTextObjectsFromOcr', () => {
@@ -148,5 +185,41 @@ describe('buildTextObjectsFromOcr', () => {
 
   it('returns [] for an empty word list', () => {
     expect(buildTextObjectsFromOcr([], { page: 0, renderScale: 1, pageHeightPt: 792 })).toEqual([]);
+  });
+
+  it('clamps an out-of-contract tesseract confidence (>100) to the schema legal max (1)', () => {
+    const overconfident: OcrWord[] = [{ text: 'Hi', confidence: 137, bbox: { x0: 0, y0: 100, x1: 20, y1: 120 } }];
+    const objects = buildTextObjectsFromOcr(overconfident, { page: 0, renderScale: 1, pageHeightPt: 792 });
+    expect(objects[0].confidence).toBe(1);
+    // Would previously fail TextObjectSchema's `.max(1)` and 400 the entire save.
+    TextObjectSchema.parse(objects[0]);
+  });
+
+  it('clamps a negative tesseract confidence to the schema legal min (0)', () => {
+    const negative: OcrWord[] = [{ text: 'Hi', confidence: -5, bbox: { x0: 0, y0: 100, x1: 20, y1: 120 } }];
+    const objects = buildTextObjectsFromOcr(negative, { page: 0, renderScale: 1, pageHeightPt: 792 });
+    expect(objects[0].confidence).toBe(0);
+    TextObjectSchema.parse(objects[0]);
+  });
+
+  it('maps OCR words on a 90-rotated page into raw-frame bounds via the rotation option', () => {
+    // Raw (unrotated) page is 300x400pt; render bitmap frame is rotated 90 (swapped: 400x300).
+    // A word bbox at the rendered-frame origin (top-left) should land near the raw-frame's
+    // bottom-left after the r=90 inverse mapping (see ocrGeometry round-trip tests for the formula
+    // derivation) — this just proves buildTextObjectsFromOcr actually threads rotation/pageWidthPt
+    // through to groupWordsIntoLines/wordBoxToPdfRect rather than silently defaulting to 0.
+    const rotatedWords: OcrWord[] = [{ text: 'Up', confidence: 90, bbox: { x0: 0, y0: 0, x1: 20, y1: 10 } }];
+    const objects = buildTextObjectsFromOcr(rotatedWords, {
+      page: 0,
+      renderScale: 1,
+      pageWidthPt: 300,
+      pageHeightPt: 400,
+      rotation: 90,
+    });
+    expect(objects).toHaveLength(1);
+    // r=90 inverse: bounds.y = xPt(=0), bounds.x = yPtTop(=0) -> lands at the raw-frame origin,
+    // NOT at (0, 400-10)=(0,390) which is what the (incorrect) rotation-0 mapping would produce.
+    expect(objects[0].bounds.x).toBeCloseTo(0, 6);
+    expect(objects[0].bounds.y).toBeCloseTo(0, 6);
   });
 });

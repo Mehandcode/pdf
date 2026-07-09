@@ -8,6 +8,7 @@
 // confidence normalization) rather than geometry math — ocrGeometry.ts stays pure
 // numbers-in/numbers-out, this file owns turning OCR results into DocObjects.
 import type { TextObject } from '@pdfsuite/shared';
+import type { PageRotation } from './bakeGeometry';
 import { ExportError } from './errors';
 import { groupWordsIntoLines, type OcrWord } from './ocrGeometry';
 import type { ImageDataLike } from './rasterCompare';
@@ -59,7 +60,10 @@ export async function runOcr(image: ImageDataLike | Blob, opts: RunOcrOptions): 
   let aborted = false;
   const onAbort = (): void => {
     aborted = true;
-    void worker.terminate();
+    // Fire-and-forget: the caller can't await a listener callback, but an unhandled rejection
+    // here would otherwise crash the process/surface as an uncaught error for something that is
+    // already being handled (the run itself rejects with CANCELLED below).
+    void worker.terminate().catch(() => {});
   };
   signal?.addEventListener('abort', onAbort);
 
@@ -83,7 +87,14 @@ export async function runOcr(image: ImageDataLike | Blob, opts: RunOcrOptions): 
 export interface BuildTextObjectsFromOcrOptions {
   page: number; // index into ProjectPayload.pages[]
   renderScale: number; // px-per-PDF-point the source image was rendered at
+  /** RAW (unrotated) page width, PDF points — see `ocrGeometry.wordBoxToPdfRect`. Only consulted
+   * when `rotation` is 90/270 (unused, so may be omitted, at the default rotation of 0). */
+  pageWidthPt?: number;
   pageHeightPt: number;
+  /** Effective rotation baked into the rendered bitmap the OCR words' bboxes are expressed in
+   * (source /Rotate composed with any `PageRef.rotation`) — see `renderPdfPageToImageData`.
+   * Defaults to 0 (raw frame == rendered frame, the pre-WS4-rotation-fix behavior). */
+  rotation?: PageRotation;
 }
 
 const OCR_FONT_FAMILY = 'sans';
@@ -93,14 +104,17 @@ const CONFIDENCE_SCALE = 100;
 
 /**
  * Turn raw OCR words into `TextObject[]` (one per reconstructed line), ready to append to a
- * project's `objects`. Confidence is normalized from tesseract's 0-100 scale to the schema's 0-1.
+ * project's `objects`. Confidence is normalized from tesseract's 0-100 scale to the schema's 0-1
+ * and clamped to [0,1] — real tesseract.js output has been observed slightly out of its documented
+ * 0-100 contract (e.g. >100), and an out-of-range value fails `TextObjectSchema.confidence`
+ * (`.min(0).max(1)`) server-side at save time, 400ing the user's ENTIRE save over one OCR line.
  */
 export function buildTextObjectsFromOcr(
   words: readonly OcrWord[],
   opts: BuildTextObjectsFromOcrOptions,
 ): TextObject[] {
-  const { page, renderScale, pageHeightPt } = opts;
-  const lines = groupWordsIntoLines(words, renderScale, pageHeightPt);
+  const { page, renderScale, pageWidthPt = 0, pageHeightPt, rotation = 0 } = opts;
+  const lines = groupWordsIntoLines(words, renderScale, pageWidthPt, pageHeightPt, rotation);
   return lines.map(
     (line): TextObject => ({
       id: crypto.randomUUID(),
@@ -117,7 +131,7 @@ export function buildTextObjectsFromOcr(
       lineHeight: 1.2,
       opacity: 1,
       source: 'ocr',
-      confidence: line.confidence / CONFIDENCE_SCALE,
+      confidence: Math.min(1, Math.max(0, line.confidence / CONFIDENCE_SCALE)),
     }),
   );
 }

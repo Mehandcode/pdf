@@ -264,7 +264,14 @@ export function useOcr(opts: UseOcrOptions = {}): UseOcrResult {
           setProgress({ scannedPageDone: i, scannedPageTotal: scanned.length, pageFraction: 0 });
 
           const source = engine.docs.asDocumentRegistry().get(ref.documentId);
-          const rendered = await renderPdfPageToImageData(source.bytes, ref.sourcePageIndex, RENDER_DPI);
+          // Render at the EFFECTIVE rotation (source /Rotate composed with the organizer's
+          // PageRef.rotation, see renderPdfPageToImageData) so Tesseract sees upright text even
+          // for a page the user straightened in the organizer — otherwise recognition runs on a
+          // sideways/upside-down bitmap and produces garbage. `rendered.rotation` is threaded
+          // through to buildTextObjectsFromOcr so word bboxes (which live in that ROTATED bitmap
+          // frame) get inverse-mapped back to the RAW page frame that TextObject.bounds must store
+          // (§5.2.1 "stored coordinates are never rotated").
+          const rendered = await renderPdfPageToImageData(source.bytes, ref.sourcePageIndex, RENDER_DPI, ref.rotation);
 
           const words = await runOcr(rendered.img, {
             createWorker: () =>
@@ -272,10 +279,16 @@ export function useOcr(opts: UseOcrOptions = {}): UseOcrResult {
             signal: controller.signal,
           });
 
+          // rendered.widthPt/heightPt are in the ROTATED (rendered bitmap) frame; swap back to
+          // RAW (unrotated) page dims for the rotation-aware inverse mapping — same convention as
+          // exportPdf.ts's blur/redaction bake (bakeGeometry.boundsToPx).
+          const swapDims = rendered.rotation === 90 || rendered.rotation === 270;
           const pageObjects = buildTextObjectsFromOcr(words, {
             page: pageIndex,
             renderScale: RENDER_DPI / 72,
-            pageHeightPt: rendered.heightPt,
+            pageWidthPt: swapDims ? rendered.heightPt : rendered.widthPt,
+            pageHeightPt: swapDims ? rendered.widthPt : rendered.heightPt,
+            rotation: rendered.rotation,
           });
           // Fix review Important 1(b): project switched mid-run -> skip the write, end the run
           // (pages already recognized into the ORIGINAL project stay — same keep-completed-work

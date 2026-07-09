@@ -3,6 +3,7 @@
 // (applyRedactionFill/boxBlur, cropImageData) is pure and unit-tested; the OffscreenCanvas + pdf.js
 // rendering is exercised by the Playwright e2e (it cannot run in the Node test harness).
 import { getDocument } from 'pdfjs-dist';
+import { normalizePageRotation, type PageRotation } from './bakeGeometry';
 import type { ImageDataLike } from './rasterCompare';
 
 export interface RenderedPage {
@@ -10,15 +11,33 @@ export interface RenderedPage {
   /** Rotation-aware visual page size in PDF points (matches pdf.js viewport at scale 1). */
   widthPt: number;
   heightPt: number;
+  /** The EFFECTIVE rotation actually baked into `img` — the source page's own /Rotate composed
+   * with the caller-supplied `extraRotationDeg` (e.g. organizer `PageRef.rotation`), normalized to
+   * 0|90|180|270. Consumers that need to invert bitmap-frame geometry back to the raw (unrotated)
+   * page frame — e.g. `ocrGeometry.wordBoxToPdfRect` — need this to pick the right mapping. */
+  rotation: PageRotation;
 }
 
-/** Render one page of `pdfBytes` to an ImageData at `dpi` (browser-only: OffscreenCanvas + pdf.js). */
-export async function renderPdfPageToImageData(pdfBytes: Uint8Array, pageIndex: number, dpi: number): Promise<RenderedPage> {
+/**
+ * Render one page of `pdfBytes` to an ImageData at `dpi` (browser-only: OffscreenCanvas + pdf.js).
+ * `extraRotationDeg` composes with the page's own /Rotate (e.g. an organizer `PageRef.rotation`
+ * that hasn't been baked into `pdfBytes`) so the bitmap is rendered at the full EFFECTIVE
+ * rotation — this is what lets OCR see upright text for a page the user straightened in the
+ * organizer, matching pdf.js's `getViewport({ rotation })` contract (an explicit `rotation`
+ * REPLACES, not adds to, the page's default rotation, so the composition has to happen here).
+ */
+export async function renderPdfPageToImageData(
+  pdfBytes: Uint8Array,
+  pageIndex: number,
+  dpi: number,
+  extraRotationDeg = 0,
+): Promise<RenderedPage> {
   const doc = await getDocument({ data: pdfBytes.slice() }).promise;
   try {
     const page = await doc.getPage(pageIndex + 1);
+    const rotation = normalizePageRotation(page.rotate + extraRotationDeg);
     const scale = dpi / 72;
-    const viewport = page.getViewport({ scale });
+    const viewport = page.getViewport({ scale, rotation });
     const canvas = new OffscreenCanvas(Math.max(1, Math.ceil(viewport.width)), Math.max(1, Math.ceil(viewport.height)));
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('renderPdfPageToImageData: 2D context unavailable');
@@ -26,8 +45,8 @@ export async function renderPdfPageToImageData(pdfBytes: Uint8Array, pageIndex: 
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx as unknown as CanvasRenderingContext2D, viewport }).promise;
     const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const vp1 = page.getViewport({ scale: 1 });
-    return { img, widthPt: vp1.width, heightPt: vp1.height };
+    const vp1 = page.getViewport({ scale: 1, rotation });
+    return { img, widthPt: vp1.width, heightPt: vp1.height, rotation };
   } finally {
     await doc.destroy();
   }

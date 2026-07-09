@@ -58,7 +58,7 @@ const fakeRasterize: PageRasterizer = async (pdfBytes, pageIndex, dpi) => {
   const w = Math.max(1, Math.round(widthPt * scale));
   const h = Math.max(1, Math.round(heightPt * scale));
   const data = new Uint8ClampedArray(w * h * 4).fill(255);
-  return { img: { width: w, height: h, data }, widthPt, heightPt };
+  return { img: { width: w, height: h, data }, widthPt, heightPt, rotation: rot as 0 | 90 | 180 | 270 };
 };
 
 async function makeSourcePdfWithText(): Promise<Uint8Array> {
