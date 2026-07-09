@@ -5,6 +5,7 @@
 // text editor lays out a top-anchored box rather than a single PDF baseline offset.
 import { PDFDocument, PDFPage, StandardFonts, rgb, type PDFFont } from 'pdf-lib';
 import type { TextObject } from '@pdfsuite/shared';
+import { hexToRgb } from './color';
 import { resolveFont } from './fontMap';
 
 /** Caches one embedded PDFFont per Standard-14 key, scoped to a single export's PDFDocument. Build
@@ -21,12 +22,6 @@ async function getFont(ctx: TextFontCtx, key: StandardFonts): Promise<PDFFont> {
     ctx.cache.set(key, font);
   }
   return font;
-}
-
-function hexToRgb(hex: string): { r: number; g: number; b: number } {
-  const m = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(hex);
-  if (!m) throw new Error(`Invalid color: ${hex}`);
-  return { r: parseInt(m[1], 16) / 255, g: parseInt(m[2], 16) / 255, b: parseInt(m[3], 16) / 255 };
 }
 
 /** Draw a manual/OCR text object as real vector text. `\n` in `content` splits into lines. */

@@ -12,6 +12,7 @@ import type { DocObject, PageRef } from '@pdfsuite/shared';
 import type { DocumentRegistry, DocumentSource } from './docSource';
 import type { PageRasterizer } from './exportPdf';
 import { exportPdf } from './exportPdf';
+import { extractPositionedText } from './textExtraction';
 
 // pdfjs-dist's legacy (Node-safe) build needs an explicit standard-fonts path or it warns loudly on
 // every parse; this resolves it relative to the installed package regardless of pnpm hoisting.
@@ -191,6 +192,79 @@ describe('exportPdf — redaction bake (★ safety test)', () => {
     const xobjects = resources?.lookup(PDFName.of('XObject'), PDFDict);
     // Only the single flattened redaction bitmap remains — the inserted image object is gone too.
     expect(xobjects!.keys().length).toBe(1);
+  });
+
+  it('destroys an underlying TEXT OBJECT: its string is gone from text items, raw bytes, and decoded streams; control page keeps its own text object', async () => {
+    // WS4 regression (security-relevant): a `text` DocObject drawn in the draw-objects phase must
+    // NOT survive the redaction flatten of its page. The mechanism is whole-page rasterize-then-
+    // swap + GC, so this holds by construction — but the guarantee is load-bearing enough to pin
+    // with an explicit test, exactly like the native-source-text case above.
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]);
+    doc.addPage([300, 400]);
+    const bytesA = await doc.save();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [
+      { id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 },
+      { id: 'p1', documentId: DOC_A, sourcePageIndex: 1, rotation: 0 },
+    ];
+    const textBase = {
+      type: 'text' as const,
+      fontFamily: 'sans' as const,
+      fontSize: 14,
+      bold: false,
+      italic: false,
+      color: '#000000',
+      align: 'left' as const,
+      lineHeight: 1.2,
+      opacity: 1,
+      source: 'manual' as const,
+    };
+    const objects: DocObject[] = [
+      // Page 0: the secret text object, fully covered by a redaction region.
+      { ...textBase, id: makeId(), page: 0, bounds: { x: 20, y: 300, width: 200, height: 24 }, content: 'TEXT-SECRET-7788' },
+      { ...textBase, id: makeId(), page: 1, bounds: { x: 20, y: 300, width: 200, height: 24 }, content: 'CONTROL-TEXTOBJ-OK' },
+      { id: makeId(), type: 'redaction', page: 0, bounds: { x: 15, y: 290, width: 220, height: 40 }, fill: '#000000' },
+    ];
+
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, docMetadata: {}, rasterize: fakeRasterize });
+    const bytes = await blobToBytes(blob);
+
+    // (a) redacted page yields ZERO text items — the drawn text object is not selectable/extractable.
+    const pdfjsDoc = await getPdfjsDoc(bytes);
+    const redactedPage = await pdfjsDoc.getPage(1);
+    expect((await redactedPage.getTextContent()).items.length).toBe(0);
+    expect(await extractPositionedText(redactedPage)).toEqual([]);
+
+    // (c) the un-redacted control page keeps ITS text object as real extractable text.
+    const controlPage = await pdfjsDoc.getPage(2);
+    const controlItems = await extractPositionedText(controlPage);
+    expect(controlItems.map((i) => i.str).join(' ')).toContain('CONTROL-TEXTOBJ-OK');
+    await pdfjsDoc.destroy();
+
+    // (b) the secret is absent from the exported bytes: literal ASCII sweep...
+    const asLatin1 = Buffer.from(bytes).toString('latin1');
+    expect(asLatin1).not.toContain('TEXT-SECRET-7788');
+    // ...and the hex-encoded form (pdf-lib hex-encodes drawn text) is gone from every decoded
+    // stream too — same sweep the native-text tests use.
+    const hexEncoded = Buffer.from('TEXT-SECRET-7788', 'latin1').toString('hex').toUpperCase();
+    const out = await PDFDocument.load(bytes);
+    let foundHex = false;
+    for (const [, obj] of out.context.enumerateIndirectObjects()) {
+      const withContentsString = obj as { getContentsString?: () => string };
+      if (typeof withContentsString.getContentsString === 'function') {
+        if (withContentsString.getContentsString().toUpperCase().includes(hexEncoded)) foundHex = true;
+      }
+    }
+    expect(foundHex).toBe(false);
+
+    // Redacted page flattened to a single image XObject with an empty /Font dict; control page
+    // kept its vector text (a real Font entry from the text object's embedded standard font).
+    const redactedRes = out.getPage(0).node.Resources();
+    expect(redactedRes?.lookup(PDFName.of('Font'), PDFDict).keys().length).toBe(0);
+    expect(redactedRes?.lookup(PDFName.of('XObject'), PDFDict).keys().length).toBe(1);
+    const controlFonts = out.getPage(1).node.Resources()?.lookup(PDFName.of('Font'), PDFDict);
+    expect(controlFonts?.keys().length).toBeGreaterThan(0);
   });
 
   it('overprints an optional label in white over the redaction mark on the replacement page', async () => {

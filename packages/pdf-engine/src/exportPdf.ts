@@ -30,6 +30,7 @@ import {
 } from 'pdf-lib';
 import type { Annotation, BlurRegion, DocObject, ImageObject, PageRef, Pt, RedactionRegion, TextObject } from '@pdfsuite/shared';
 import { boundsToPx, clampDpi, clampRectToPage, normalizePageRotation } from './bakeGeometry';
+import { hexToRgb } from './color';
 import type { DocumentRegistry } from './docSource';
 import { ExportError } from './errors';
 import { drawTextObject, type TextFontCtx } from './exportText';
@@ -115,12 +116,6 @@ async function drawImageObject(page: PDFPage, o: ImageObject, assets: AssetSourc
   const ox = cx + (rx * Math.cos(rad) - ry * Math.sin(rad));
   const oy = cy + (rx * Math.sin(rad) + ry * Math.cos(rad));
   page.drawImage(img, { x: ox, y: oy, width: b.width, height: b.height, rotate: degrees(-o.rotation), opacity: o.opacity });
-}
-
-function hexToRgb(hex: string): { r: number; g: number; b: number } {
-  const m = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(hex);
-  if (!m) throw new Error(`Invalid color: ${hex}`);
-  return { r: parseInt(m[1], 16) / 255, g: parseInt(m[2], 16) / 255, b: parseInt(m[3], 16) / 255 };
 }
 
 function unique<T>(arr: readonly T[]): T[] {
