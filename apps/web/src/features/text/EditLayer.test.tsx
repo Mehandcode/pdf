@@ -185,6 +185,32 @@ describe('TextBox commit contract', () => {
     void box; // geometry re-checked at commit time via the store, not the (already-unmounted-state) DOM
   });
 
+  it('Enter inserts the newline AT THE CARET (mid-text), not appended at the end', () => {
+    useObjectsStore.getState().hydrate([textObj({ id: 'a', content: 'ab' })]);
+    renderLayer(true);
+    const content = screen.getByTestId('text-box-content-a');
+
+    fireEvent.click(content); // begin editing; the effect writes 'ab' into the DOM
+
+    // Place the caret between 'a' and 'b'.
+    const textNode = content.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(textNode, 1);
+    range.collapse(true);
+    const sel = window.getSelection();
+    if (!sel) throw new Error('jsdom selection unavailable');
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    fireEvent.keyDown(content, { key: 'Enter' });
+    expect(content.textContent).toBe('a\nb'); // working copy split at the caret
+
+    fireEvent.blur(content);
+    const updated = useObjectsStore.getState().objects[0];
+    if (updated.type !== 'text') throw new Error('expected text');
+    expect(updated.content).toBe('a\nb');
+  });
+
   it('an empty NEW box discards itself (remove) instead of committing on blur', () => {
     useObjectsStore.getState().hydrate([textObj({ id: 'a', content: '', source: 'manual' })]);
     renderLayer(true);
@@ -196,7 +222,7 @@ describe('TextBox commit contract', () => {
     expect(useObjectsStore.getState().objects).toHaveLength(0);
   });
 
-  it('editing an existing (non-empty-at-start) box down to empty still commits (does not discard)', () => {
+  it('clearing a POPULATED box to empty then blurring REMOVES it, as one undoable step', () => {
     useObjectsStore.getState().hydrate([textObj({ id: 'a', content: 'was not empty' })]);
     renderLayer(true);
     const content = screen.getByTestId('text-box-content-a');
@@ -204,12 +230,34 @@ describe('TextBox commit contract', () => {
     fireEvent.click(content);
     content.textContent = '';
     fireEvent.input(content);
+
+    let storeWrites = 0;
+    const unsub = useObjectsStore.subscribe(() => {
+      storeWrites += 1;
+    });
+    fireEvent.blur(content);
+    unsub();
+
+    expect(storeWrites).toBe(1); // exactly one store mutation = one undo step
+    expect(useObjectsStore.getState().objects).toHaveLength(0);
+
+    useObjectsStore.getState().undo();
+    const restored = useObjectsStore.getState().objects[0];
+    if (restored.type !== 'text') throw new Error('expected text');
+    expect(restored.content).toBe('was not empty');
+  });
+
+  it('whitespace/zero-width-only content also counts as empty (removed on commit)', () => {
+    useObjectsStore.getState().hydrate([textObj({ id: 'a', content: 'real content' })]);
+    renderLayer(true);
+    const content = screen.getByTestId('text-box-content-a');
+
+    fireEvent.click(content);
+    content.textContent = ' ​\n﻿ '; // space + ZWSP + newline + BOM + space
+    fireEvent.input(content);
     fireEvent.blur(content);
 
-    expect(useObjectsStore.getState().objects).toHaveLength(1);
-    const updated = useObjectsStore.getState().objects[0];
-    if (updated.type !== 'text') throw new Error('expected text');
-    expect(updated.content).toBe('');
+    expect(useObjectsStore.getState().objects).toHaveLength(0);
   });
 
   it('is not editable/focusable when the text tool is not active', () => {

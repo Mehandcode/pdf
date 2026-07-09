@@ -8,8 +8,10 @@
 //      written to the store until commit. Commit happens on blur OR Esc (Esc just calls
 //      `.blur()`, so there is exactly one commit code path) and is exactly ONE `update` call:
 //      `{content, bounds?}` — `bounds` is only included if the content grew past its starting line
-//      count (growBoundsForContent). A brand-new, still-empty box discards itself via `remove`
-//      instead of committing empty content.
+//      count (growBoundsForContent). Committing EFFECTIVELY-EMPTY content (nothing but whitespace/
+//      zero-width artifacts) always REMOVES the object instead — an empty text object has no
+//      value, so clear-all-then-blur is a discoverable delete path alongside the Delete key
+//      (routed to the objects store by EditorPage's isObjectTool while the text tool is active).
 // Distinguishing "border click" from "text-area click" without any stopPropagation: the wrapper's
 // pointer handler checks `e.target === e.currentTarget`, which is only true when the pointer is
 // directly over the padding band (the inner div, being a sibling-covering child, is always the
@@ -52,6 +54,12 @@ function placeCaretAtEnd(el: HTMLElement): void {
   }
 }
 
+/** Empty for commit purposes: nothing but whitespace and zero-width artifacts (ZWSP/ZWNJ/ZWJ/BOM —
+ * browsers sometimes leave these behind in emptied contenteditables). */
+function isEffectivelyEmpty(content: string): boolean {
+  return content.replace(/[\u200B-\u200D\uFEFF]/g, '').trim() === '';
+}
+
 interface MoveGesture {
   startPdf: Pt;
   bounds0: RectPts;
@@ -73,14 +81,12 @@ export function TextBox({
   const draftRef = useRef('');
   const initialBoundsRef = useRef<RectPts>(object.bounds);
   const initialLineCountRef = useRef(1);
-  const hadContentAtStartRef = useRef(false);
   const gestureRef = useRef<MoveGesture | null>(null);
 
   const beginEditing = (): void => {
     draftRef.current = object.content;
     initialBoundsRef.current = object.bounds;
     initialLineCountRef.current = object.content.split('\n').length;
-    hadContentAtStartRef.current = object.content !== '';
     setEditing(true);
   };
 
@@ -120,7 +126,9 @@ export function TextBox({
       object.fontSize,
       object.lineHeight,
     );
-    if (finalContent.trim() === '' && !hadContentAtStartRef.current) {
+    if (isEffectivelyEmpty(finalContent)) {
+      // Empty commit ALWAYS removes — whether the box was brand-new or an existing object the user
+      // cleared out (one undoable step either way; undo restores the object with its old content).
       useObjectsStore.getState().remove(object.id);
     } else {
       const patch: ObjectPatch = { content: finalContent };
@@ -157,11 +165,29 @@ export function TextBox({
       return;
     }
     if (e.key === 'Enter') {
+      // Insert '\n' AT THE CARET (replacing any selection), not appended at the end — a mid-text
+      // Enter must split the text where the cursor actually is. Uses the Selection/Range API
+      // directly; contenteditable's native Enter (which would insert <br>/<div> structure our
+      // plain-'\n' model doesn't understand) is suppressed via preventDefault.
       e.preventDefault();
       const el = e.currentTarget;
-      const next = `${el.textContent ?? ''}\n`;
-      el.textContent = next;
-      placeCaretAtEnd(el);
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+        const range = sel.getRangeAt(0);
+        range.deleteContents();
+        const nl = document.createTextNode('\n');
+        range.insertNode(nl);
+        range.setStartAfter(nl);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } else {
+        // No usable caret inside the box (can happen after programmatic textContent swaps leave the
+        // selection anchored to a detached node) — append as a fallback.
+        el.appendChild(document.createTextNode('\n'));
+        placeCaretAtEnd(el);
+      }
+      const next = el.textContent ?? '';
       draftRef.current = next;
       applyGrowth(next);
     }

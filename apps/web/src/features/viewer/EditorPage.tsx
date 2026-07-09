@@ -48,10 +48,11 @@ const TOOL_MNEMONICS: Record<string, ActiveTool> = {
   x: 'redaction',
 };
 
-// WS3 — object-model modes that own the objects store (image/blur/redaction), as opposed to the
-// annotation tools. Used to route undo/redo, delete, and escape to the right store.
-function isObjectTool(tool: ActiveTool): boolean {
-  return tool === 'image' || tool === 'blur' || tool === 'redaction';
+// WS3/WS4 — object-model modes that own the objects store (image/blur/redaction/text), as opposed
+// to the annotation tools. Used to route undo/redo, delete, and escape to the right store.
+// Exported for the keyboard-routing tests (EditorPage.keys.test.tsx).
+export function isObjectTool(tool: ActiveTool): boolean {
+  return tool === 'image' || tool === 'blur' || tool === 'redaction' || tool === 'text';
 }
 
 const FEATURE_LABELS: Record<PremiumFeature, string> = { blur: 'Blur', redaction: 'Redaction' };
