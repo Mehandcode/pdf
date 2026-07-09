@@ -4,7 +4,7 @@
 // API are both mocked here — this file is about the DIALOG's gating logic, not the bake itself
 // (that's exportPdf.redaction.test.ts's job).
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { DocObject, PageRef, ProjectDTO } from '@pdfsuite/shared';
 import { useAnnotationsStore } from '../../stores/annotations';
@@ -16,12 +16,14 @@ import { ExportDialog } from './ExportDialog';
 
 const consumeMock = vi.hoisted(() => vi.fn());
 const exportPdfMock = vi.hoisted(() => vi.fn());
+const getAssetContentMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/client')>();
   return {
     ...actual,
     entitlementsApi: { consume: consumeMock },
+    projectsApi: { ...actual.projectsApi, getAssetContent: getAssetContentMock },
   };
 });
 
@@ -69,6 +71,7 @@ afterEach(() => {
   cleanup();
   consumeMock.mockReset();
   exportPdfMock.mockReset();
+  getAssetContentMock.mockReset();
   useProjectStore.getState().reset();
   useAnnotationsStore.getState().reset();
   useObjectsStore.getState().reset();
@@ -143,6 +146,52 @@ describe('ExportDialog — redaction confirm gate (WS3)', () => {
     fireEvent.click(screen.getByTestId('export-generate'));
     expect(screen.queryByTestId('export-redaction-confirm')).toBeNull();
     expect(consumeMock).toHaveBeenCalledWith('export');
+  });
+});
+
+describe('ExportDialog — processed-asset mime (Task 4)', () => {
+  const ORIGINAL_ASSET = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const PROCESSED_ASSET = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+  function pngImage(withProcessed: boolean): DocObject {
+    return {
+      id: 'i1',
+      type: 'image',
+      page: 0,
+      bounds: { x: 0, y: 0, width: 100, height: 50 },
+      rotation: 0,
+      opacity: 1,
+      asset: { assetId: ORIGINAL_ASSET, sha256: 's', mime: 'image/png', naturalWidth: 100, naturalHeight: 50 },
+      ...(withProcessed ? { processedAssetId: PROCESSED_ASSET, compression: { format: 'jpeg' as const, quality: 0.6 } } : {}),
+    };
+  }
+
+  it('passes image/jpeg for a compressed derivative of a PNG-sourced image (mime from compression.format, not asset.mime)', async () => {
+    consumeMock.mockResolvedValue(undefined);
+    getAssetContentMock.mockResolvedValue(new Uint8Array([1, 2, 3]).buffer);
+    exportPdfMock.mockResolvedValue(new Blob(['x'], { type: 'application/pdf' }));
+    setup([pngImage(true)]);
+
+    fireEvent.click(screen.getByTestId('export-generate'));
+    await waitFor(() => expect(exportPdfMock).toHaveBeenCalledTimes(1));
+
+    expect(getAssetContentMock).toHaveBeenCalledWith(PROJECT_ID, PROCESSED_ASSET);
+    const { assets } = exportPdfMock.mock.calls[0][0] as { assets: { get(id: string): { mime: string } | undefined } };
+    expect(assets.get(PROCESSED_ASSET)?.mime).toBe('image/jpeg');
+  });
+
+  it('still uses the original asset mime when no processed derivative exists', async () => {
+    consumeMock.mockResolvedValue(undefined);
+    getAssetContentMock.mockResolvedValue(new Uint8Array([1, 2, 3]).buffer);
+    exportPdfMock.mockResolvedValue(new Blob(['x'], { type: 'application/pdf' }));
+    setup([pngImage(false)]);
+
+    fireEvent.click(screen.getByTestId('export-generate'));
+    await waitFor(() => expect(exportPdfMock).toHaveBeenCalledTimes(1));
+
+    expect(getAssetContentMock).toHaveBeenCalledWith(PROJECT_ID, ORIGINAL_ASSET);
+    const { assets } = exportPdfMock.mock.calls[0][0] as { assets: { get(id: string): { mime: string } | undefined } };
+    expect(assets.get(ORIGINAL_ASSET)?.mime).toBe('image/png');
   });
 });
 

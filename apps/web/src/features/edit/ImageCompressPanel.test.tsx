@@ -118,6 +118,51 @@ describe('ImageCompressPanel', () => {
     expect(updated.compression).toEqual({ format: 'jpeg', quality: 0.8, maxDim: undefined });
   });
 
+  it('Apply while a newer preview is still in flight re-encodes at the CURRENT settings instead of persisting stale preview bytes', async () => {
+    useProjectStore.getState().setCurrent(dto());
+    useObjectsStore.getState().hydrate([imageObject()]);
+    getAssetContentMock.mockResolvedValue(new Uint8Array(1000).buffer);
+    uploadAssetMock.mockResolvedValue({
+      asset: { id: PROCESSED_ASSET_ID, mime: 'image/jpeg', sizeBytes: 50, sha256: 'processed-sha', width: 800, height: 400 },
+    });
+
+    // Per-call deferred control over reencodeImage so a preview can be left in flight.
+    type Result = { bytes: Uint8Array; mime: string; width: number; height: number };
+    const pending: { quality: number; resolve(r: Result): void }[] = [];
+    reencodeImageMock.mockImplementation(
+      (_bytes: Uint8Array, _mime: string, opts: { quality: number }) =>
+        new Promise<Result>((resolve) => pending.push({ quality: opts.quality, resolve })),
+    );
+
+    render(<ImageCompressPanel object={imageObject()} />);
+
+    // First preview (default quality 0.8) — resolve it so its bytes are cached.
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0].quality).toBe(0.8);
+    pending[0].resolve({ bytes: new Uint8Array(80), mime: 'image/jpeg', width: 800, height: 400 });
+    await waitFor(() => expect(screen.getByTestId('image-compress-readout').textContent).toContain('→'));
+
+    // Drag quality to 0.5 → a second preview starts and is left IN FLIGHT.
+    fireEvent.change(screen.getByLabelText('Quality'), { target: { value: '0.5' } });
+    await waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending[1].quality).toBe(0.5);
+
+    // Apply now: the cached bytes are for quality 0.8 but the recorded compression will say 0.5 —
+    // Apply must NOT reuse them; it must re-encode at the current settings.
+    fireEvent.click(screen.getByTestId('image-compress-apply'));
+    await waitFor(() => expect(pending).toHaveLength(3));
+    expect(pending[2].quality).toBe(0.5);
+    pending[2].resolve({ bytes: new Uint8Array(50), mime: 'image/jpeg', width: 800, height: 400 });
+
+    await waitFor(() => expect(uploadAssetMock).toHaveBeenCalledTimes(1));
+    const file = uploadAssetMock.mock.calls[0][1] as File;
+    expect(file.size).toBe(50); // the 0.5-quality bytes, not the stale 80-byte 0.8-quality preview
+
+    const updated = useObjectsStore.getState().objects.find((o) => o.id === OBJECT_ID);
+    if (!updated || updated.type !== 'image') throw new Error('expected the image object to survive the update');
+    expect(updated.compression).toEqual({ format: 'jpeg', quality: 0.5, maxDim: undefined });
+  });
+
   it('Revert clears processedAssetId and compression', () => {
     useProjectStore.getState().setCurrent(dto());
     getAssetContentMock.mockResolvedValue(new Uint8Array(10).buffer);

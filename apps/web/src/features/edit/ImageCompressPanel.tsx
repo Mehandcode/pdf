@@ -44,9 +44,11 @@ export function ImageCompressPanel({ object }: ImageCompressPanelProps): JSX.Ele
   const [previewSize, setPreviewSize] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Latest re-encoded preview bytes, reused by Apply so it doesn't re-run the (potentially
-  // expensive) encode a second time when the preview already reflects the current settings.
-  const previewBytesRef = useRef<Uint8Array | null>(null);
+  // Latest re-encoded preview bytes PLUS the settings they were computed for. Apply may only
+  // reuse them when those settings still match the current ones — while a newer preview is in
+  // flight this ref still holds bytes for the PREVIOUS settings, and persisting those against a
+  // `compression` record of the new settings would silently mismatch bytes vs metadata.
+  const previewRef = useRef<{ bytes: Uint8Array; quality: number; maxDim: number | undefined } | null>(null);
   const previewTokenRef = useRef(0);
 
   // Fetch the untouched original once per selected object.
@@ -54,7 +56,7 @@ export function ImageCompressPanel({ object }: ImageCompressPanelProps): JSX.Ele
     let cancelled = false;
     setOriginalBytes(null);
     setPreviewSize(null);
-    previewBytesRef.current = null;
+    previewRef.current = null;
     setError(null);
     if (!projectId) return;
     void projectsApi.getAssetContent(projectId, object.asset.assetId).then(
@@ -78,7 +80,7 @@ export function ImageCompressPanel({ object }: ImageCompressPanelProps): JSX.Ele
     void reencodeImage(originalBytes, object.asset.mime, { format: 'jpeg', quality, maxDim: maxDimNum }).then(
       (result) => {
         if (previewTokenRef.current !== token) return; // superseded by a newer setting change
-        previewBytesRef.current = result.bytes;
+        previewRef.current = { bytes: result.bytes, quality, maxDim: maxDimNum };
         setPreviewSize(result.bytes.length);
       },
       () => {
@@ -99,9 +101,14 @@ export function ImageCompressPanel({ object }: ImageCompressPanelProps): JSX.Ele
     setError(null);
     try {
       const maxDimNum = maxDim === 'none' ? undefined : Number(maxDim);
+      // Reuse the cached preview only when it was computed for EXACTLY the current settings —
+      // otherwise (a newer preview still in flight, or none yet) re-encode fresh so the persisted
+      // bytes always correspond to the `compression` settings recorded alongside them.
+      const cached = previewRef.current;
       const bytes =
-        previewBytesRef.current ??
-        (await reencodeImage(originalBytes, object.asset.mime, { format: 'jpeg', quality, maxDim: maxDimNum })).bytes;
+        cached && cached.quality === quality && cached.maxDim === maxDimNum
+          ? cached.bytes
+          : (await reencodeImage(originalBytes, object.asset.mime, { format: 'jpeg', quality, maxDim: maxDimNum })).bytes;
       const file = new File([bytes] as BlobPart[], 'compressed.jpg', { type: 'image/jpeg' });
       const { asset } = await projectsApi.uploadAsset(projectId, file);
       useObjectsStore.getState().update(object.id, {

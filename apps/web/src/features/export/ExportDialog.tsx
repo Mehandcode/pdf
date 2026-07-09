@@ -112,11 +112,17 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
         for (const o of objects) if (o.type === 'image') needed.add(o.processedAssetId ?? o.asset.assetId);
         for (const assetId of needed) {
           const buf = await projectsApi.getAssetContent(dto.id, assetId);
-          const mime =
-            objects.find(
-              (o): o is Extract<typeof o, { type: 'image' }> =>
-                o.type === 'image' && (o.processedAssetId ?? o.asset.assetId) === assetId,
-            )?.asset.mime ?? 'image/png';
+          const owner = objects.find(
+            (o): o is Extract<typeof o, { type: 'image' }> =>
+              o.type === 'image' && (o.processedAssetId ?? o.asset.assetId) === assetId,
+          );
+          // A processed derivative's mime comes from its recorded `compression.format`, NOT the
+          // original `asset.mime` (a PNG-sourced image compressed by the image panel is JPEG
+          // bytes — labelling those image/png would make pdf-lib embedPng throw). Only 'jpeg' is
+          // producible today ('webp' is schema-reserved and pdf-lib cannot embed it), so anything
+          // other than an original asset maps to image/jpeg even if compression is absent.
+          const mime: 'image/png' | 'image/jpeg' =
+            owner && owner.processedAssetId === assetId ? 'image/jpeg' : owner?.asset.mime ?? 'image/png';
           assetBytes.set(assetId, { bytes: new Uint8Array(buf), mime });
         }
         blob = await exportPdf({
