@@ -1,6 +1,9 @@
 # PDFSuite Expansion — Architecture Overview & Reconciliation
 
-**Date:** 2026-07-06 · **Status:** architecture complete, implementation pending (Opus, ~1 cycle per workstream)
+**Date:** 2026-07-06 · **Status:** IMPLEMENTED (WS1–WS4 all shipped as of 2026-07-09). The open
+decisions below were resolved by `docs/architecture/03-editor-expansion.md` (CANONICAL amendment,
+2026-07-08) — read that document for the resolutions and for anywhere it supersedes this one;
+this file remains the record of the original cross-spec reconciliation rationale.
 
 This document ties together the four workstream specs written today. Read it first; it records
 the **shared spine**, the **cross-spec reconciliation decisions**, the **consolidated additive
@@ -88,8 +91,15 @@ Each cycle = architecture (done) → implement → verify green (repo TDD norms)
 4. **WS4 — OCR + editable text.** Largest; its own multi-stage sub-cycle. Build **manual text
    objects first**, then layer Tesseract OCR on top.
 
-## Open decisions for the user (all non-blocking)
-- Highlight as rect-preset (recommended) vs promoted `ToolId`.
-- Object-undo model: command-based vs snapshot (recommended: hybrid per spine #5).
-- Aggressive PDF compression makes text non-selectable — acceptable as an explicit, warned option? (recommended: yes, offer both modes).
-- Redacted pages lose their text layer — acceptable? (recommended: yes; standard for legal redaction).
+## Open decisions for the user (all non-blocking) — RESOLVED, see `03-editor-expansion.md` §2
+- Highlight as rect-preset (recommended) vs promoted `ToolId`. **Resolved: rect-preset**, as
+  recommended. Shipped in WS1.
+- Object-undo model: command-based vs snapshot (recommended: hybrid per spine #5). **Resolved:
+  snapshot-based only**, in `useObjectsStore`, for every `DocObject` variant including text edits —
+  simpler than the hybrid this document floated, and sufficient once a text edit commits as a single
+  `update()` call. No command-based `ObjectOps` engine class was built.
+- Aggressive PDF compression makes text non-selectable — acceptable as an explicit, warned option?
+  **Resolved: yes**, shipped exactly as recommended (`CompressPdfDialog`'s Aggressive mode warns
+  before running).
+- Redacted pages lose their text layer — acceptable? **Resolved: yes**, shipped exactly as
+  recommended (the whole-page-flatten redaction bake in `exportPdf`).
