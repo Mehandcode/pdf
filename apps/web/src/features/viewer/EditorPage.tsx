@@ -522,7 +522,12 @@ export function EditorPage(): JSX.Element {
         {engine && (
           <VirtualizedPageList ref={listRef} engine={engine} posRef={posRef} onScrollSettle={onScrollSettle} />
         )}
-        {selectedObject && selectedObject.type === 'image' && <ImageCompressPanel object={selectedObject} />}
+        {selectedObject && selectedObject.type === 'image' && (
+          // `key` forces a remount when the selection moves to a different image object, so the
+          // panel's local quality/maxDim UI state re-initializes from THAT object's own
+          // `compression` settings instead of carrying over the previous image's slider state.
+          <ImageCompressPanel key={selectedObject.id} object={selectedObject} />
+        )}
         {sidebarOpen && (
           <AnnotationSidebar
             onNavigate={(p) => jumpTo(p, 'thumbnail')}
