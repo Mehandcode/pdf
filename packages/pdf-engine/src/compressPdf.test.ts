@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 import type { PageRasterizer } from './exportPdf';
 import type { ImageDataLike } from './rasterCompare';
-import { compressPdfAggressive, compressPdfTidy } from './compressPdf';
+import { compressPdfAggressive, compressPdfTidy, estimateAggressiveSizeBytes } from './compressPdf';
 
 async function makePdfWithMetadata(): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -122,5 +122,55 @@ describe('compressPdfAggressive', () => {
     await expect(
       compressPdfAggressive(input, { rasterize, encodeJpeg, signal: controller.signal }),
     ).rejects.toMatchObject({ code: 'CANCELLED' });
+  });
+});
+
+describe('estimateAggressiveSizeBytes', () => {
+  it('computes the exact documented heuristic for a known input', () => {
+    // One 72x72pt page at 72 DPI -> 72x72 px = 5184 px. quality 0.5 -> bpp = 0.4 + 1.6*0.5 = 1.2.
+    // bytes = 5184 * 1.2 / 8 = 777.6, + 2048 overhead = 2825.6 -> rounds to 2826.
+    const estimate = estimateAggressiveSizeBytes({
+      pageSizesPt: [{ width: 72, height: 72 }],
+      dpi: 72,
+      quality: 0.5,
+    });
+    expect(estimate).toBe(2826);
+  });
+
+  it('sums per-page contributions (overhead applied per page)', () => {
+    // Two identical pages: 2 * 2825.6 = 5651.2 -> rounds (once, at the end) to 5651.
+    const two = estimateAggressiveSizeBytes({
+      pageSizesPt: [
+        { width: 72, height: 72 },
+        { width: 72, height: 72 },
+      ],
+      dpi: 72,
+      quality: 0.5,
+    });
+    expect(two).toBe(5651);
+  });
+
+  it('is monotonically increasing in dpi', () => {
+    const sizes = [{ width: 612, height: 792 }];
+    let prev = -1;
+    for (const dpi of [150, 200, 250, 300]) {
+      const est = estimateAggressiveSizeBytes({ pageSizesPt: sizes, dpi, quality: 0.7 });
+      expect(est).toBeGreaterThan(prev);
+      prev = est;
+    }
+  });
+
+  it('is monotonically increasing in quality', () => {
+    const sizes = [{ width: 612, height: 792 }];
+    let prev = -1;
+    for (const quality of [0.1, 0.4, 0.7, 1]) {
+      const est = estimateAggressiveSizeBytes({ pageSizesPt: sizes, dpi: 150, quality });
+      expect(est).toBeGreaterThan(prev);
+      prev = est;
+    }
+  });
+
+  it('returns 0 for an empty page list', () => {
+    expect(estimateAggressiveSizeBytes({ pageSizesPt: [], dpi: 150, quality: 0.7 })).toBe(0);
   });
 });

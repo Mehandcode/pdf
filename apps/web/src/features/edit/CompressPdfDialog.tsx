@@ -10,12 +10,13 @@
 // compress engine runs on those bytes — one honest pipeline, no drift. The internal `exportPdf`
 // call here is an implementation detail, not a user-facing export — it never consumes an 'export'
 // credit, and this dialog only ever consumes 'compress' (and only for Aggressive).
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ExportError,
   compressPdfAggressive,
   compressPdfTidy,
+  estimateAggressiveSizeBytes,
   exportPdf,
   renderPdfPageToImageData,
 } from '@pdfsuite/pdf-engine';
@@ -33,6 +34,7 @@ type Mode = 'tidy' | 'aggressive';
 
 type Step =
   | { kind: 'configure' }
+  | { kind: 'confirm-redaction'; count: number }
   | { kind: 'granting' }
   | { kind: 'generating'; progress: { done: number; total: number } | null }
   | { kind: 'ready'; blob: Blob; filename: string; beforeBytes: number; afterBytes: number }
@@ -75,6 +77,45 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
     const remaining = Math.max(0, limit - used);
     return `${remaining} of ${limit} aggressive compressions left this month. Tidy is always free.`;
   }, [entitlements]);
+
+  // Compress composes the WHOLE project (no page selection), so every redaction object is in
+  // scope: the internal exportPdf call runs the same permanent redaction bake as Export does.
+  // That's irreversible in the output for BOTH modes (Tidy included), so it needs the same
+  // explicit confirmation ExportDialog gives (§4.4) before any credit is consumed or engine runs.
+  const redactionsCount = useMemo(() => objects.filter((o) => o.type === 'redaction').length, [objects]);
+
+  // Page sizes (PDF points) for the pre-run Aggressive size estimate — resolved lazily via the
+  // doc registry (sizeOf is memoized; getPage fills the cache for pages not yet measured). Purely
+  // advisory: if resolution fails, the estimate is simply not shown.
+  const [pageSizesPt, setPageSizesPt] = useState<{ width: number; height: number }[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const sizes: { width: number; height: number }[] = [];
+        for (const ref of pages) {
+          let s = engine.docs.sizeOf(ref);
+          if (!s) {
+            await engine.docs.getPage(ref.documentId, ref.sourcePageIndex);
+            s = engine.docs.sizeOf(ref);
+          }
+          if (!s) return; // give up: no estimate rather than a wrong one
+          sizes.push({ width: s.width, height: s.height });
+        }
+        if (!cancelled) setPageSizesPt(sizes);
+      } catch {
+        // estimate unavailable — non-fatal
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [engine, pages]);
+
+  const estimatedBytes = useMemo(
+    () => (pageSizesPt ? estimateAggressiveSizeBytes({ pageSizesPt, dpi, quality }) : null),
+    [pageSizesPt, dpi, quality],
+  );
 
   const runEngine = useCallback(async (): Promise<void> => {
     if (!dto) return;
@@ -133,7 +174,7 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
     }
   }, [dto, engine, objects, pages, annotations, mode, dpi, quality]);
 
-  const onRun = useCallback((): void => {
+  const proceedToGrant = useCallback((): void => {
     if (!dto) return;
     if (grantedRef.current || mode === 'tidy') {
       // Tidy is free/unmetered; Aggressive retry after an engine failure reuses the held grant.
@@ -161,6 +202,27 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
       },
     );
   }, [dto, mode, runEngine]);
+
+  const onRun = useCallback((): void => {
+    if (!dto) return;
+    if (grantedRef.current) {
+      // Retry after an engine (not grant) failure — the redaction bake was already confirmed for
+      // this attempt and the grant is held; just re-run.
+      void runEngine();
+      return;
+    }
+    // Redaction confirm gate (mirrors ExportDialog §4.4): the compose step permanently redacts,
+    // for BOTH modes — confirm before consuming any credit and before any engine work.
+    if (redactionsCount > 0) {
+      setStep({ kind: 'confirm-redaction', count: redactionsCount });
+      return;
+    }
+    proceedToGrant();
+  }, [dto, redactionsCount, runEngine, proceedToGrant]);
+
+  const onConfirmRedaction = useCallback((): void => {
+    proceedToGrant();
+  }, [proceedToGrant]);
 
   // Changing mode/settings invalidates any held grant — regenerating with new settings is a new
   // compression attempt (mirrors ExportDialog's format/selection invalidation, §4.2).
@@ -273,6 +335,15 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
                   />
                   <span className="muted">{Math.round(quality * 100)}%</span>
                 </label>
+                {estimatedBytes !== null && (
+                  <p
+                    className="muted"
+                    title="A heuristic based on page area, DPI and quality only — actual output depends heavily on page content."
+                    data-testid="compress-estimate"
+                  >
+                    Estimated: ~{formatBytes(estimatedBytes)} (rough)
+                  </p>
+                )}
                 {meter && <p className="muted">{meter}</p>}
               </>
             )}
@@ -295,6 +366,36 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
                 data-testid="compress-run"
               >
                 Compress
+              </button>
+            </div>
+          </>
+        )}
+
+        {step.kind === 'confirm-redaction' && (
+          <>
+            <p className="alert-error" role="alert" data-testid="compress-redaction-confirm">
+              {step.count} region{step.count === 1 ? '' : 's'} will be permanently redacted. This cannot be undone in the
+              compressed file — the underlying content is destroyed, not just hidden.
+            </p>
+            <div className="navbar-group">
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => setStep({ kind: 'configure' })}
+                title="Go back without redacting or compressing."
+                data-testid="compress-redaction-confirm-cancel"
+              >
+                Cancel
+              </button>
+              <span className="navbar-spacer" />
+              <button
+                type="button"
+                className="btn btn-small btn-primary"
+                onClick={onConfirmRedaction}
+                title="Permanently redact these regions in the compressed output and continue."
+                data-testid="compress-redaction-confirm-continue"
+              >
+                Redact and compress
               </button>
             </div>
           </>

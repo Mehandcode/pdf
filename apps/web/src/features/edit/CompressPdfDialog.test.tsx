@@ -67,7 +67,15 @@ function dto(pageCount = 1): ProjectDTO {
 }
 
 function fakeEngine(): EngineContext {
-  return { docs: { asDocumentRegistry: () => ({ get: () => undefined, list: () => [] }) } } as unknown as EngineContext;
+  return {
+    docs: {
+      asDocumentRegistry: () => ({ get: () => undefined, list: () => [] }),
+      // Pre-run size estimate support: the dialog reads page sizes via sizeOf/getPage. Default
+      // fake resolves every page as A4-ish 612x792pt synchronously.
+      sizeOf: () => ({ width: 612, height: 792, intrinsicRotation: 0 as const }),
+      getPage: async () => ({}),
+    },
+  } as unknown as EngineContext;
 }
 
 // jsdom's Blob has no `.arrayBuffer()` (unlike real browsers), so a real `new Blob([...])` breaks
@@ -160,5 +168,102 @@ describe('CompressPdfDialog — metering order (Task 5)', () => {
     fireEvent.click(screen.getByTestId('compress-retry'));
     await waitFor(() => expect(compressPdfAggressiveMock).toHaveBeenCalledTimes(1));
     expect(consumeMock).toHaveBeenCalledTimes(1); // not re-consumed
+  });
+});
+
+const REDACTION: DocObject = {
+  id: 'r1',
+  type: 'redaction',
+  page: 0,
+  bounds: { x: 0, y: 0, width: 10, height: 10 },
+  fill: '#000000',
+};
+
+describe('CompressPdfDialog — redaction confirm gate (fix review Important 1)', () => {
+  it('Aggressive with redactions: confirm step shown BEFORE consume and before any engine call; continue proceeds in order', async () => {
+    consumeMock.mockResolvedValue(undefined);
+    exportPdfMock.mockResolvedValue(fakeExportedBlob(new Uint8Array([1, 2, 3])));
+    compressPdfAggressiveMock.mockResolvedValue(new Uint8Array([1, 2, 3]));
+    setup([REDACTION]);
+
+    fireEvent.click(screen.getByTestId('compress-mode-aggressive'));
+    fireEvent.click(screen.getByTestId('compress-run'));
+
+    // Confirm step is up; NOTHING has been consumed or run yet.
+    expect(screen.getByTestId('compress-redaction-confirm').textContent).toContain('1 region');
+    expect(consumeMock).not.toHaveBeenCalled();
+    expect(exportPdfMock).not.toHaveBeenCalled();
+    expect(compressPdfAggressiveMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('compress-redaction-confirm-continue'));
+    await waitFor(() => expect(compressPdfAggressiveMock).toHaveBeenCalledTimes(1));
+    expect(consumeMock).toHaveBeenCalledWith('compress');
+    expect(consumeMock.mock.invocationCallOrder[0]).toBeLessThan(exportPdfMock.mock.invocationCallOrder[0]);
+    expect(exportPdfMock.mock.invocationCallOrder[0]).toBeLessThan(compressPdfAggressiveMock.mock.invocationCallOrder[0]);
+  });
+
+  it('Tidy with redactions: confirm step shown too (irreversible bake even without a credit); continue runs tidy unmetered', async () => {
+    exportPdfMock.mockResolvedValue(fakeExportedBlob(new Uint8Array([1, 2, 3])));
+    compressPdfTidyMock.mockResolvedValue({ bytes: new Uint8Array([1]), beforeBytes: 3, afterBytes: 1 });
+    setup([REDACTION]);
+
+    fireEvent.click(screen.getByTestId('compress-run'));
+
+    expect(screen.getByTestId('compress-redaction-confirm')).toBeTruthy();
+    expect(exportPdfMock).not.toHaveBeenCalled();
+    expect(compressPdfTidyMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('compress-redaction-confirm-continue'));
+    await waitFor(() => expect(compressPdfTidyMock).toHaveBeenCalledTimes(1));
+    expect(consumeMock).not.toHaveBeenCalled();
+  });
+
+  it('pluralizes the region count', () => {
+    setup([REDACTION, { ...REDACTION, id: 'r2', bounds: { x: 20, y: 20, width: 10, height: 10 } }]);
+    fireEvent.click(screen.getByTestId('compress-run'));
+    expect(screen.getByTestId('compress-redaction-confirm').textContent).toContain('2 regions');
+  });
+
+  it('no redactions: no confirm step, straight through', async () => {
+    exportPdfMock.mockResolvedValue(fakeExportedBlob(new Uint8Array([1, 2, 3])));
+    compressPdfTidyMock.mockResolvedValue({ bytes: new Uint8Array([1]), beforeBytes: 3, afterBytes: 1 });
+    setup();
+
+    fireEvent.click(screen.getByTestId('compress-run'));
+    expect(screen.queryByTestId('compress-redaction-confirm')).toBeNull();
+    await waitFor(() => expect(compressPdfTidyMock).toHaveBeenCalledTimes(1));
+  });
+
+  it('Cancel on the confirm step returns to configure without consuming or running anything', () => {
+    setup([REDACTION]);
+    fireEvent.click(screen.getByTestId('compress-mode-aggressive'));
+    fireEvent.click(screen.getByTestId('compress-run'));
+    fireEvent.click(screen.getByTestId('compress-redaction-confirm-cancel'));
+    expect(screen.queryByTestId('compress-redaction-confirm')).toBeNull();
+    expect(screen.getByTestId('compress-run')).toBeTruthy();
+    expect(consumeMock).not.toHaveBeenCalled();
+    expect(exportPdfMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('CompressPdfDialog — pre-run size estimate (fix review Important 2)', () => {
+  it('shows a rough estimate for Aggressive mode that updates with the quality slider', async () => {
+    setup();
+    fireEvent.click(screen.getByTestId('compress-mode-aggressive'));
+
+    // Page sizes resolve asynchronously via the engine registry.
+    await waitFor(() => expect(screen.getByTestId('compress-estimate')).toBeTruthy());
+    const initial = screen.getByTestId('compress-estimate').textContent ?? '';
+    expect(initial).toContain('Estimated: ~');
+    expect(initial).toContain('(rough)');
+
+    fireEvent.change(screen.getByTestId('compress-quality'), { target: { value: '0.1' } });
+    const lowered = screen.getByTestId('compress-estimate').textContent ?? '';
+    expect(lowered).not.toBe(initial); // lower quality -> smaller estimate
+  });
+
+  it('Tidy mode shows NO numeric estimate (qualitative copy only)', () => {
+    setup();
+    expect(screen.queryByTestId('compress-estimate')).toBeNull();
   });
 });

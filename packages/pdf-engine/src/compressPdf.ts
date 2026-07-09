@@ -36,6 +36,37 @@ export async function compressPdfTidy(input: Uint8Array): Promise<CompressResult
   return { bytes, beforeBytes: input.length, afterBytes: bytes.length };
 }
 
+export interface AggressiveSizeEstimateInput {
+  /** Per-page sizes in PDF points (rotation-irrelevant: only the width*height area matters). */
+  pageSizesPt: { width: number; height: number }[];
+  dpi: number;
+  /** JPEG quality 0..1. */
+  quality: number;
+}
+
+/** Per-page fixed cost: JPEG headers/quant tables + the PDF page/XObject dict overhead (~2 KB). */
+const ESTIMATE_PAGE_OVERHEAD_BYTES = 2048;
+
+/**
+ * Rough, heuristic pre-run size estimate for `compressPdfAggressive` — deliberately does NOT run
+ * any engine (that would defeat the point of a pre-run estimate). Per page:
+ *   px  = (widthPt * dpi/72) * (heightPt * dpi/72)
+ *   bpp = 0.4 + 1.6 * quality      // empirical JPEG bits-per-pixel band: ~0.4 (q~0) to ~2 (q=1)
+ *   bytes = px * bpp / 8 + ~2 KB per-page overhead
+ * Summed across pages, rounded once at the end. Real output varies a lot with content (flat scans
+ * compress far better than photos) — callers must present this as approximate ("~X MB (rough)"),
+ * never as a promise.
+ */
+export function estimateAggressiveSizeBytes({ pageSizesPt, dpi, quality }: AggressiveSizeEstimateInput): number {
+  const bpp = 0.4 + 1.6 * quality;
+  let total = 0;
+  for (const { width, height } of pageSizesPt) {
+    const px = ((width * dpi) / 72) * ((height * dpi) / 72);
+    total += (px * bpp) / 8 + ESTIMATE_PAGE_OVERHEAD_BYTES;
+  }
+  return Math.round(total);
+}
+
 export interface CompressAggressiveOptions {
   /** Rasterization DPI, clamped to [150,300] (03-editor-expansion.md §4.4). Default 150. */
   dpi?: number;
