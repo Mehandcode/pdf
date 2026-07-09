@@ -2,3 +2,4 @@
 // gated by `consume('export')` (foundation §5.3 entitlements).
 export { ExportDialog, type ExportDialogProps } from './ExportDialog';
 export { downloadBlob, printPdfBlob, shareBlob, canShareFile, sanitizeFilename } from './deliver';
+export { collectImageAssets } from './collectAssets';

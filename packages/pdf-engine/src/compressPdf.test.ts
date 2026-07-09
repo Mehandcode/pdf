@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { PDFDocument } from 'pdf-lib';
-import { compressPdfTidy } from './compressPdf';
+import { describe, expect, it, vi } from 'vitest';
+import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
+import type { PageRasterizer } from './exportPdf';
+import type { ImageDataLike } from './rasterCompare';
+import { compressPdfAggressive, compressPdfTidy } from './compressPdf';
 
 async function makePdfWithMetadata(): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -28,5 +30,97 @@ describe('compressPdfTidy', () => {
     const out = await PDFDocument.load(bytes);
     expect(out.getTitle() ?? '').toBe('');
     expect(out.getAuthor() ?? '').toBe('');
+  });
+});
+
+// A tiny (632-byte) REAL baseline JPEG — a 2x2 solid-color image encoded via Pillow. pdf-lib's
+// embedJpg only parses the JPEG header (SOF marker) to pull width/height/colorspace; it never
+// decodes pixel data, but it DOES require a well-formed header, so garbage bytes throw. This
+// fixture is real, valid JPEG bytes rather than a fabricated header.
+const TINY_JPEG_BASE64 =
+  '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDOooorjPoz/9k=';
+
+function tinyJpegBytes(): Uint8Array {
+  return Uint8Array.from(atob(TINY_JPEG_BASE64), (c) => c.charCodeAt(0));
+}
+
+/** Deterministic fake rasterizer: ignores the actual bytes, reports fixed dims matching the
+ * (unrotated) source page geometry — mirrors the fakeRasterize pattern in
+ * exportPdf.redaction.test.ts, sized off the SAME source doc used by the test below. */
+function makeFakeRasterizer(): PageRasterizer {
+  return vi.fn(async (pdfBytes: Uint8Array, pageIndex: number) => {
+    const doc = await PDFDocument.load(pdfBytes);
+    const page = doc.getPage(pageIndex);
+    const { width, height } = page.getSize();
+    const data = new Uint8ClampedArray(4 * 4 * 4).fill(255);
+    return { img: { width: 4, height: 4, data } as ImageDataLike, widthPt: width, heightPt: height };
+  });
+}
+
+async function makeMultiPagePdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.addPage([300, 400]);
+  doc.addPage([200, 250]);
+  return doc.save();
+}
+
+describe('compressPdfAggressive', () => {
+  it('rasterizes each page to JPEG and embeds it, preserving page count and page sizes', async () => {
+    const input = await makeMultiPagePdf();
+    const rasterize = makeFakeRasterizer();
+    const encodeJpeg = vi.fn(async (_img: ImageDataLike, _quality: number) => tinyJpegBytes());
+
+    const out = await compressPdfAggressive(input, { dpi: 150, quality: 0.5, rasterize, encodeJpeg });
+
+    const doc = await PDFDocument.load(out);
+    expect(doc.getPageCount()).toBe(2);
+    expect(doc.getPage(0).getSize()).toEqual({ width: 300, height: 400 });
+    expect(doc.getPage(1).getSize()).toEqual({ width: 200, height: 250 });
+    expect(rasterize).toHaveBeenCalledTimes(2);
+    expect(encodeJpeg).toHaveBeenCalledTimes(2);
+    expect(encodeJpeg.mock.calls[0][1]).toBe(0.5);
+  });
+
+  it('each output page contains only image content — no text, no /Font resources', async () => {
+    const input = await makeMultiPagePdf();
+    const rasterize = makeFakeRasterizer();
+    const encodeJpeg = async () => tinyJpegBytes();
+
+    const out = await compressPdfAggressive(input, { rasterize, encodeJpeg });
+    const doc = await PDFDocument.load(out);
+    for (let i = 0; i < doc.getPageCount(); i++) {
+      const resources = doc.getPage(i).node.Resources();
+      const fonts = resources?.lookup(PDFName.of('Font'), PDFDict);
+      expect(fonts?.keys().length ?? 0).toBe(0);
+      const xobjects = resources?.lookup(PDFName.of('XObject'), PDFDict);
+      expect(xobjects).toBeDefined();
+      expect(xobjects!.keys().length).toBe(1);
+    }
+  });
+
+  it('reports {done,total} progress per page and defaults dpi/quality', async () => {
+    const input = await makeMultiPagePdf();
+    const rasterize = makeFakeRasterizer();
+    const encodeJpeg = async () => tinyJpegBytes();
+    const progress: { done: number; total: number }[] = [];
+
+    await compressPdfAggressive(input, { rasterize, encodeJpeg, onProgress: (p) => progress.push(p) });
+
+    expect(progress).toEqual([
+      { done: 1, total: 2 },
+      { done: 2, total: 2 },
+    ]);
+  });
+
+  it('rejects with CANCELLED when the signal is already aborted', async () => {
+    const input = await makeMultiPagePdf();
+    const rasterize = makeFakeRasterizer();
+    const encodeJpeg = async () => tinyJpegBytes();
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      compressPdfAggressive(input, { rasterize, encodeJpeg, signal: controller.signal }),
+    ).rejects.toMatchObject({ code: 'CANCELLED' });
   });
 });

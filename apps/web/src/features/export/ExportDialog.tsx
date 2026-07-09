@@ -14,11 +14,11 @@ import {
 import type { EntitlementsDTO } from '@pdfsuite/shared';
 import { ApiError, entitlementsApi } from '../../api/client';
 import type { EngineContext } from '../../engine/EngineContext';
-import { projectsApi } from '../../api/client';
 import { useAnnotationsStore } from '../../stores/annotations';
 import { useObjectsStore } from '../../stores/objects';
 import { useProjectStore } from '../../stores/project';
 import { useViewerStore } from '../../stores/viewer';
+import { collectImageAssets } from './collectAssets';
 import { canShareFile, downloadBlob, printPdfBlob, sanitizeFilename, shareBlob } from './deliver';
 
 type Format = 'pdf' | 'docx';
@@ -106,31 +106,13 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
       const filenameBase = sanitizeFilename(dto.name);
       let blob: Blob;
       if (format === 'pdf') {
-        // AssetSource.get is synchronous, so pre-fetch every referenced image's bytes first.
-        const assetBytes = new Map<string, { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' }>();
-        const needed = new Set<string>();
-        for (const o of objects) if (o.type === 'image') needed.add(o.processedAssetId ?? o.asset.assetId);
-        for (const assetId of needed) {
-          const buf = await projectsApi.getAssetContent(dto.id, assetId);
-          const owner = objects.find(
-            (o): o is Extract<typeof o, { type: 'image' }> =>
-              o.type === 'image' && (o.processedAssetId ?? o.asset.assetId) === assetId,
-          );
-          // A processed derivative's mime comes from its recorded `compression.format`, NOT the
-          // original `asset.mime` (a PNG-sourced image compressed by the image panel is JPEG
-          // bytes — labelling those image/png would make pdf-lib embedPng throw). Only 'jpeg' is
-          // producible today ('webp' is schema-reserved and pdf-lib cannot embed it), so anything
-          // other than an original asset maps to image/jpeg even if compression is absent.
-          const mime: 'image/png' | 'image/jpeg' =
-            owner && owner.processedAssetId === assetId ? 'image/jpeg' : owner?.asset.mime ?? 'image/png';
-          assetBytes.set(assetId, { bytes: new Uint8Array(buf), mime });
-        }
+        const assets = await collectImageAssets(dto.id, objects);
         blob = await exportPdf({
           registry,
           pages,
           annotations,
           objects,
-          assets: { get: (id) => assetBytes.get(id) },
+          assets,
           docMetadata: dto.docMetadata,
           selection,
           rasterize: renderPdfPageToImageData,

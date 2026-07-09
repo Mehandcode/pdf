@@ -27,6 +27,11 @@ export function UsageMeters({ entitlements }: { entitlements: EntitlementsDTO })
         used={usage.comparisonsThisPeriod}
         max={limits.comparisonsPerMonth}
       />
+      <Meter
+        label="Aggressive compressions this month"
+        used={usage.compressionsThisPeriod}
+        max={limits.compressionsPerMonth}
+      />
     </div>
   );
 }

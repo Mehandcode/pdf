@@ -21,6 +21,7 @@ export interface NavBarProps {
   onSaveAs(): void;
   onOpenOrganizer(): void;
   onOpenExport(): void;
+  onOpenCompress(): void;
 }
 
 export function NavBar({
@@ -38,6 +39,7 @@ export function NavBar({
   onSaveAs,
   onOpenOrganizer,
   onOpenExport,
+  onOpenCompress,
 }: NavBarProps): JSX.Element {
   const currentPage = useViewerStore((s) => s.currentPage);
   const pageCount = useViewerStore((s) => s.pageCount);
@@ -195,6 +197,15 @@ export function NavBar({
       </button>
       <button type="button" className="btn btn-small" onClick={onOpenExport} data-testid="open-export">
         Export…
+      </button>
+      <button
+        type="button"
+        className="btn btn-small"
+        onClick={onOpenCompress}
+        title="Shrink this PDF — Tidy (free, keeps text selectable) or Aggressive (metered, rasterizes pages)."
+        data-testid="open-compress"
+      >
+        Compress…
       </button>
       <Link className="btn btn-small" to="/compare">
         Compare

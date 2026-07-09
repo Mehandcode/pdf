@@ -16,6 +16,7 @@ import { useViewerStore, type ActiveTool } from '../../stores/viewer';
 import { AnnotateToolbar, TOOL_DEFS } from '../annotate/AnnotateToolbar';
 import { AnnotationSidebar } from '../annotate/AnnotationSidebar';
 import { SignatureDialog } from '../annotate/SignatureDialog';
+import { CompressPdfDialog } from '../edit/CompressPdfDialog';
 import { ImageCompressPanel } from '../edit/ImageCompressPanel';
 import { ExportDialog } from '../export';
 import { ThumbnailGrid } from '../organizer';
@@ -78,6 +79,7 @@ export function EditorPage(): JSX.Element {
   const [upsellFeature, setUpsellFeature] = useState<PremiumFeature | null>(null);
   const [signatureOpen, setSignatureOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [compressOpen, setCompressOpen] = useState(false);
   const organizerOpen = useOrganizerStore((s) => s.open);
 
   const posRef = useRef<ViewerPos>({ page: 0, scrollFrac: 0 });
@@ -496,6 +498,7 @@ export function EditorPage(): JSX.Element {
         onSaveAs={onSaveAs}
         onOpenOrganizer={() => useOrganizerStore.getState().setOpen(true)}
         onOpenExport={() => setExportOpen(true)}
+        onOpenCompress={() => setCompressOpen(true)}
       />
       <AnnotateToolbar
         allowedTools={allowedTools}
@@ -583,6 +586,10 @@ export function EditorPage(): JSX.Element {
 
       {engine && exportOpen && (
         <ExportDialog engine={engine} entitlements={entitlements} onClose={() => setExportOpen(false)} />
+      )}
+
+      {engine && compressOpen && (
+        <CompressPdfDialog engine={engine} entitlements={entitlements} onClose={() => setCompressOpen(false)} />
       )}
 
       {saveState === 'conflict' && (
