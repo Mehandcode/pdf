@@ -14,6 +14,7 @@ export * from './planSelection';
 export * from './exportPdf';
 export * from './textExtraction';
 export * from './textSearch';
+export * from './lineClustering';
 export * from './imageDoc';
 export * from './objectGeometry';
 export * from './objectHitTest';

@@ -6,6 +6,7 @@ import type { PageRef } from '@pdfsuite/shared';
 import type { DocMetadata } from './exportPdf';
 import type { DocumentRegistry } from './docSource';
 import { ExportError } from './errors';
+import { clusterTextLines, joinLineText } from './lineClustering';
 import { planSelection } from './planSelection';
 import { extractPositionedText, type PositionedItem } from './textExtraction';
 import { createYieldState, maybeYield } from './yield';
@@ -19,10 +20,6 @@ export interface ExportDocxInput {
   signal?: AbortSignal;
 }
 
-function mean(values: readonly number[]): number {
-  return values.reduce((s, v) => s + v, 0) / values.length;
-}
-
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -33,48 +30,26 @@ function collapseWhitespace(s: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
 
-interface Line {
-  y: number;
-  toks: PositionedItem[];
-}
-
 /**
- * pdf.js text items -> paragraphs, via line clustering (by baseline y) + paragraph heuristics
- * (vertical whitespace break or fresh indent). Pure; unit-tested with synthetic item fixtures.
+ * pdf.js text items -> paragraphs, via line clustering (by baseline y, `lineClustering.ts`) +
+ * paragraph heuristics (vertical whitespace break or fresh indent). Pure; unit-tested with
+ * synthetic item fixtures.
  */
 export function reconstructPage(items: readonly PositionedItem[]): string[] {
   if (items.length === 0) return [];
 
-  const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
-  const lines: Line[] = [];
-  for (const t of sorted) {
-    const last = lines[lines.length - 1];
-    if (last && Math.abs(t.y - last.y) <= Math.max(2, 0.4 * t.h)) {
-      last.toks.push(t);
-      last.y = mean(last.toks.map((tok) => tok.y));
-    } else {
-      lines.push({ y: t.y, toks: [t] });
-    }
-  }
-
-  const lineTexts: { text: string; x0: number; y: number }[] = [];
-  for (const line of lines) {
-    line.toks.sort((a, b) => a.x - b.x);
-    let text = line.toks[0].str;
-    for (let i = 1; i < line.toks.length; i++) {
-      const prev = line.toks[i - 1];
-      const cur = line.toks[i];
-      const gap = cur.x - (prev.x + prev.w);
-      text += (gap > 0.25 * cur.h ? ' ' : '') + cur.str;
-    }
-    lineTexts.push({ text: collapseWhitespace(text), x0: line.toks[0].x, y: line.y });
-  }
+  const lines = clusterTextLines(items);
+  const lineTexts: { text: string; x0: number; y: number }[] = lines.map((line) => ({
+    text: collapseWhitespace(joinLineText(line.items)),
+    x0: line.items[0].x,
+    y: line.y,
+  }));
 
   const gaps: number[] = [];
   for (let i = 1; i < lineTexts.length; i++) gaps.push(lineTexts[i - 1].y - lineTexts[i].y);
   const g = gaps.length > 0 ? median(gaps) : 14;
 
-  const charWidths = sorted.map((t) => t.w / Math.max(1, t.str.length));
+  const charWidths = items.map((t) => t.w / Math.max(1, t.str.length));
   const medianCharWidth = charWidths.length > 0 ? median(charWidths) : 6;
 
   const paras: string[] = [];
