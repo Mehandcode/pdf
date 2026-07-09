@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { BlurRegionSchema, DocObjectSchema, ImageObjectSchema, RedactionRegionSchema } from './objects';
+import {
+  BlurRegionSchema,
+  DocObjectSchema,
+  FontFamilySchema,
+  ImageObjectSchema,
+  RedactionRegionSchema,
+  TextObjectSchema,
+} from './objects';
 import { ProjectPayloadSchema } from './project';
 
 const imageObj = {
@@ -88,5 +95,94 @@ describe('WS3 blur + redaction region schemas', () => {
       compression: { format: 'jpeg', quality: 0.6 },
     });
     expect(img.compression?.quality).toBe(0.6);
+  });
+});
+
+describe('FontFamilySchema', () => {
+  it('accepts sans/serif/mono only', () => {
+    expect(FontFamilySchema.parse('sans')).toBe('sans');
+    expect(FontFamilySchema.parse('serif')).toBe('serif');
+    expect(FontFamilySchema.parse('mono')).toBe('mono');
+    expect(() => FontFamilySchema.parse('cursive')).toThrow();
+  });
+});
+
+describe('WS4 TextObjectSchema', () => {
+  const textBase = {
+    id: '77777777-7777-4777-8777-777777777777',
+    type: 'text' as const,
+    page: 0,
+    bounds: { x: 10, y: 20, width: 200, height: 40 },
+    content: 'Hello\nworld',
+    fontFamily: 'sans' as const,
+    fontSize: 14,
+    color: '#112233',
+    source: 'manual' as const,
+  };
+
+  it('parses a minimal text object and applies defaults', () => {
+    const parsed = TextObjectSchema.parse(textBase);
+    expect(parsed.bold).toBe(false);
+    expect(parsed.italic).toBe(false);
+    expect(parsed.align).toBe('left');
+    expect(parsed.lineHeight).toBe(1.2);
+    expect(parsed.opacity).toBe(1);
+    expect(parsed.content).toBe('Hello\nworld');
+  });
+
+  it('round-trips through the DocObject union', () => {
+    const parsed = DocObjectSchema.parse(textBase);
+    expect(parsed.type).toBe('text');
+  });
+
+  it('round-trips through ProjectPayload.objects', () => {
+    const base = {
+      name: 'P',
+      pages: [
+        {
+          id: '33333333-3333-4333-8333-333333333333',
+          documentId: '44444444-4444-4444-8444-444444444444',
+          sourcePageIndex: 0,
+          rotation: 0 as const,
+        },
+      ],
+      annotations: [],
+    };
+    const parsed = ProjectPayloadSchema.parse({ ...base, objects: [textBase] });
+    expect(parsed.objects).toHaveLength(1);
+    expect(parsed.objects[0].type).toBe('text');
+  });
+
+  it('accepts an OCR-sourced text object with confidence', () => {
+    const parsed = TextObjectSchema.parse({ ...textBase, source: 'ocr', confidence: 0.87 });
+    expect(parsed.source).toBe('ocr');
+    expect(parsed.confidence).toBeCloseTo(0.87);
+  });
+
+  it('rejects an invalid hex color', () => {
+    expect(() => TextObjectSchema.parse({ ...textBase, color: 'red' })).toThrow();
+  });
+
+  it('rejects fontSize out of [1,1600] range', () => {
+    expect(() => TextObjectSchema.parse({ ...textBase, fontSize: 0 })).toThrow();
+    expect(() => TextObjectSchema.parse({ ...textBase, fontSize: 1601 })).toThrow();
+  });
+
+  it('rejects lineHeight out of [0.8,4] range', () => {
+    expect(() => TextObjectSchema.parse({ ...textBase, lineHeight: 0.5 })).toThrow();
+    expect(() => TextObjectSchema.parse({ ...textBase, lineHeight: 5 })).toThrow();
+  });
+
+  it('rejects content over 20_000 chars', () => {
+    expect(() => TextObjectSchema.parse({ ...textBase, content: 'a'.repeat(20_001) })).toThrow();
+  });
+
+  it('rejects an invalid align/source value', () => {
+    expect(() => TextObjectSchema.parse({ ...textBase, align: 'justify' })).toThrow();
+    expect(() => TextObjectSchema.parse({ ...textBase, source: 'typed' })).toThrow();
+  });
+
+  it('rejects confidence out of [0,1] range', () => {
+    expect(() => TextObjectSchema.parse({ ...textBase, source: 'ocr', confidence: 1.5 })).toThrow();
   });
 });

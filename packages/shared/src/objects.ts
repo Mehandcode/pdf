@@ -61,10 +61,36 @@ export const RedactionRegionSchema = z.object({
 });
 export type RedactionRegion = z.infer<typeof RedactionRegionSchema>;
 
-// Discriminated union scaffold. WS4 adds 'text'. Additive: new variants slot in here.
+// WS4 — manual/OCR text object, per docs/architecture/03-editor-expansion.md §3/§4.2. Exports as
+// REAL selectable PDF text (exportText.ts), not a rasterized overlay. `bounds` is a top-down text
+// box: layout starts at `bounds.y + bounds.height` (see exportText.ts baseline math).
+export const FontFamilySchema = z.enum(['sans', 'serif', 'mono']);
+export type FontFamily = z.infer<typeof FontFamilySchema>;
+
+export const TextObjectSchema = z.object({
+  id: z.string().uuid(),
+  type: z.literal('text'),
+  page: z.number().int().min(0),
+  bounds: RectPtsSchema, // PDF points, lower-left origin, never rotated (§5.2.1)
+  content: z.string().max(20_000), // may contain '\n' for manual line breaks
+  fontFamily: FontFamilySchema,
+  fontSize: z.number().min(1).max(1600),
+  bold: z.boolean().default(false),
+  italic: z.boolean().default(false),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  align: z.enum(['left', 'center', 'right']).default('left'),
+  lineHeight: z.number().min(0.8).max(4).default(1.2),
+  opacity: z.number().min(0).max(1).default(1),
+  source: z.enum(['ocr', 'manual']), // OCR-imported vs user-typed
+  confidence: z.number().min(0).max(1).optional(), // OCR confidence, when source==='ocr'
+});
+export type TextObject = z.infer<typeof TextObjectSchema>;
+
+// Discriminated union scaffold. Additive: new variants slot in here.
 export const DocObjectSchema = z.discriminatedUnion('type', [
   ImageObjectSchema,
   BlurRegionSchema,
   RedactionRegionSchema,
+  TextObjectSchema,
 ]);
 export type DocObject = z.infer<typeof DocObjectSchema>;

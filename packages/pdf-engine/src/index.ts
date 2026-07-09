@@ -26,3 +26,5 @@ export * from './compressPdf';
 export * from './exportDocx';
 export * from './textDiff';
 export * from './rasterCompare';
+export * from './fontMap';
+export * from './exportText';

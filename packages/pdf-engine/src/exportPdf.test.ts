@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { fileURLToPath } from 'node:url';
 import { PDFDocument, PDFDict, PDFName, PDFArray } from 'pdf-lib';
 import type { Annotation, DocObject, PageRef } from '@pdfsuite/shared';
 import type { DocumentRegistry, DocumentSource } from './docSource';
 import { exportPdf } from './exportPdf';
+import { extractPositionedText } from './textExtraction';
+
+// pdfjs-dist's legacy (Node-safe) build needs an explicit standard-fonts path or it warns loudly on
+// every parse; this resolves it relative to the installed package regardless of pnpm hoisting.
+const STANDARD_FONT_DATA_URL = fileURLToPath(new URL('../../../node_modules/pdfjs-dist/standard_fonts/', import.meta.url));
+
+async function getPdfjsDoc(bytes: Uint8Array) {
+  const task = getDocument({ data: bytes.slice(), standardFontDataUrl: STANDARD_FONT_DATA_URL });
+  return task.promise;
+}
 
 // Minimal valid 1x1 PNG (red pixel) for inserted-image object tests.
 const PNG_1x1 = Uint8Array.from(
@@ -374,5 +386,91 @@ describe('exportPdf — image objects (WS2)', () => {
     await expect(exportPdf({ registry, pages, annotations: [], objects, assets, docMetadata: {} })).rejects.toMatchObject({
       code: 'UNKNOWN_ASSET',
     });
+  });
+});
+
+describe('exportPdf — text objects (WS4)', () => {
+  it('draws a text object as real selectable text (no assets needed)', async () => {
+    const bytesA = await makeSourceBytes([[300, 400]]);
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [
+      {
+        id: makeId(),
+        type: 'text',
+        page: 0,
+        bounds: { x: 20, y: 300, width: 200, height: 40 },
+        content: 'Standalone text object',
+        fontFamily: 'sans',
+        fontSize: 14,
+        bold: false,
+        italic: false,
+        color: '#000000',
+        align: 'left',
+        lineHeight: 1.2,
+        opacity: 1,
+        source: 'manual',
+      },
+    ];
+
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, docMetadata: {} });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const pdfjsDoc = await getPdfjsDoc(bytes);
+    const p = await pdfjsDoc.getPage(1);
+    const items = await extractPositionedText(p);
+    await pdfjsDoc.destroy();
+    expect(items.map((i) => i.str).join(' ')).toContain('Standalone');
+  });
+
+  it('exports mixed image + text objects on the same page without error, both present', async () => {
+    const bytesA = await makeSourceBytes([[300, 400]]);
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const assetId = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000002';
+    const objects: DocObject[] = [
+      {
+        id: makeId(),
+        type: 'image',
+        page: 0,
+        bounds: { x: 20, y: 200, width: 50, height: 50 },
+        rotation: 0,
+        opacity: 1,
+        asset: { assetId, sha256: 's', mime: 'image/png', naturalWidth: 1, naturalHeight: 1 },
+      },
+      {
+        id: makeId(),
+        type: 'text',
+        page: 0,
+        bounds: { x: 20, y: 300, width: 200, height: 40 },
+        content: 'Mixed export',
+        fontFamily: 'serif',
+        fontSize: 12,
+        bold: true,
+        italic: false,
+        color: '#0000ff',
+        align: 'left',
+        lineHeight: 1.2,
+        opacity: 1,
+        source: 'manual',
+      },
+    ];
+    const assets = {
+      get: (id: string) => (id === assetId ? { bytes: PNG_1x1, mime: 'image/png' as const } : undefined),
+    };
+
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, assets, docMetadata: {} });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+
+    const doc = await blobToPdfDoc(blob);
+    const res = doc.getPage(0).node.Resources();
+    const xobjs = res?.lookup(PDFName.of('XObject'), PDFDict);
+    expect(xobjs).toBeDefined();
+    expect(xobjs!.keys().length).toBeGreaterThan(0);
+
+    const pdfjsDoc = await getPdfjsDoc(bytes);
+    const p = await pdfjsDoc.getPage(1);
+    const items = await extractPositionedText(p);
+    await pdfjsDoc.destroy();
+    expect(items.map((i) => i.str).join(' ')).toContain('Mixed');
   });
 });

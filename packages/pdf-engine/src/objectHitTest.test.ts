@@ -14,7 +14,39 @@ function img(id: string, page: number, x: number, y: number, w = 20, h = 20): Do
   };
 }
 
+function text(id: string, page: number, x: number, y: number, w = 20, h = 20): DocObject {
+  return {
+    id,
+    type: 'text',
+    page,
+    bounds: { x, y, width: w, height: h },
+    content: 'hi',
+    fontFamily: 'sans',
+    fontSize: 12,
+    bold: false,
+    italic: false,
+    color: '#000000',
+    align: 'left',
+    lineHeight: 1.2,
+    opacity: 1,
+    source: 'manual',
+  };
+}
+
 describe('topmostObjectAt', () => {
+  it('hit-tests text objects axis-aligned like other bounds variants (no rotation field)', () => {
+    const t = text('t', 0, 10, 10, 30, 30);
+    expect(topmostObjectAt([t], 0, { x: 15, y: 15 })?.id).toBe('t');
+    expect(topmostObjectAt([t], 0, { x: 200, y: 200 })).toBeNull();
+  });
+
+  it('a text object on top of an image wins the hit-test', () => {
+    const under = img('under-img', 0, 0, 0, 40, 40);
+    const over = text('over-text', 0, 5, 5, 40, 40);
+    expect(topmostObjectAt([under, over], 0, { x: 20, y: 20 })?.id).toBe('over-text');
+  });
+
+
   it('returns null when nothing is hit', () => {
     expect(topmostObjectAt([img('a', 0, 0, 0)], 0, { x: 100, y: 100 })).toBeNull();
   });

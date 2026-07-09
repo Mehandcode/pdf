@@ -28,10 +28,11 @@ import {
   type PDFImage,
   type PDFRef,
 } from 'pdf-lib';
-import type { Annotation, BlurRegion, DocObject, ImageObject, PageRef, Pt, RedactionRegion } from '@pdfsuite/shared';
+import type { Annotation, BlurRegion, DocObject, ImageObject, PageRef, Pt, RedactionRegion, TextObject } from '@pdfsuite/shared';
 import { boundsToPx, clampDpi, clampRectToPage, normalizePageRotation } from './bakeGeometry';
 import type { DocumentRegistry } from './docSource';
 import { ExportError } from './errors';
+import { drawTextObject, type TextFontCtx } from './exportText';
 import { planSelection } from './planSelection';
 import { applyRedactionFill, boxBlur, rotateImageData } from './pixelOps';
 import { pruneUnreachableObjects } from './pdfGc';
@@ -82,10 +83,11 @@ interface DrawCtx {
   pngCache: Map<string, PDFImage>;
   imageCache: Map<string, PDFImage>; // WS2 — inserted-image objects keyed by asset id
   extGStateCache: WeakMap<PDFPage, Map<string, PDFName>>;
+  textFontCache: TextFontCtx['cache']; // WS4 — one embedded PDFFont per StandardFonts key, whole export
 }
 
 function makeDrawCtx(doc: PDFDocument): DrawCtx {
-  return { doc, pngCache: new Map(), imageCache: new Map(), extGStateCache: new WeakMap() };
+  return { doc, pngCache: new Map(), imageCache: new Map(), extGStateCache: new WeakMap(), textFontCache: new Map() };
 }
 
 /** Draw an inserted image object (below annotations), rotated clockwise about its center. */
@@ -413,24 +415,33 @@ export async function exportPdf(input: ExportPdfInput): Promise<Blob> {
   // -- phase draw-objects + draw-annotations ----------------------------------------------
   const ctx = makeDrawCtx(out);
   let objTotal = 0;
-  for (const list of plan.objectsByOutputIndex.values()) for (const o of list) if (o.type === 'image') objTotal += 1; // WS4 text joins this count
+  for (const list of plan.objectsByOutputIndex.values())
+    for (const o of list) if (o.type === 'image' || o.type === 'text') objTotal += 1;
   let objN = 0;
   let annTotal = 0;
   for (const list of plan.annotationsByOutputIndex.values()) annTotal += list.length;
   let annN = 0;
   for (let outIdx = 0; outIdx < outPages.length; outIdx++) {
     const page = outPages[outIdx];
-    // WS2: inserted image objects paint BELOW annotations (fixed draw order; WS3 bake passes run last).
+    const pageObjects = plan.objectsByOutputIndex.get(outIdx) ?? [];
+    // Fixed draw order (03-editor-expansion.md §4.3): inserted images, THEN manual/OCR text
+    // (content sits under marks) — both BELOW annotations. Two passes, not array order, so a
+    // text object earlier in objects[] than an image on the same page still lands on top of it.
     if (assets) {
-      for (const o of plan.objectsByOutputIndex.get(outIdx) ?? []) {
-        if (o.type === 'image') {
-          await drawImageObject(page, o as ImageObject, assets, ctx);
-          objN += 1;
-          onProgress?.({ phase: 'draw-objects', done: objN, total: objTotal });
-        }
-        // WS4 dispatch point: manual/OCR text objects will draw here too (drawTextObject(page, o, ...)).
+      for (const o of pageObjects) {
+        if (o.type !== 'image') continue;
+        await drawImageObject(page, o as ImageObject, assets, ctx);
+        objN += 1;
+        onProgress?.({ phase: 'draw-objects', done: objN, total: objTotal });
         await maybeYield(yieldState, signal);
       }
+    }
+    for (const o of pageObjects) {
+      if (o.type !== 'text') continue;
+      await drawTextObject(page, o as TextObject, { doc: ctx.doc, cache: ctx.textFontCache });
+      objN += 1;
+      onProgress?.({ phase: 'draw-objects', done: objN, total: objTotal });
+      await maybeYield(yieldState, signal);
     }
     const list = plan.annotationsByOutputIndex.get(outIdx) ?? [];
     for (const a of list) {
