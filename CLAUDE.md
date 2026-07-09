@@ -74,7 +74,7 @@ pnpm --filter @pdfsuite/web run dev                                             
 
 ### Client PDF engine (`packages/pdf-engine`)
 
-Framework-agnostic and mostly pure so it is Node-unit-testable (160 tests). The React layer in `apps/web` **orchestrates** these — do not reimplement geometry/undo/diff in components.
+Framework-agnostic and mostly pure so it is Node-unit-testable. The React layer in `apps/web` **orchestrates** these — do not reimplement geometry/undo/diff in components.
 
 - **Coordinate convention (canonical, §5.2.1)**: all stored geometry is in **PDF points, origin bottom-left, y-up** (matches pdf-lib 1:1). Conversion happens only at the drawing surface via `coords.ts`. **Stored coordinates are never rotated** — page rotation is a display concern applied by the pdf.js viewport on screen and by pdf-lib `setRotation` on export.
 - **`annotation.page` is an index into the project `pages[]` array** (not a source page). Every page-sequence op (`pageSequence.ts`) atomically remaps these indices; the server re-validates on save.
