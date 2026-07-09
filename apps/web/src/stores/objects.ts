@@ -4,7 +4,7 @@
 // as they reset the per-page annotation stacks. Mutations mark the project dirty; buildPayload reads
 // `objects` live from here.
 import { create } from 'zustand';
-import type { DocObject, RectPts } from '@pdfsuite/shared';
+import type { DocObject, ImageCompression, RectPts } from '@pdfsuite/shared';
 import { useProjectStore } from './project';
 
 const SNAPSHOT_CAP = 100;
@@ -20,6 +20,7 @@ export interface ObjectPatch {
   rotation?: number;
   opacity?: number;
   processedAssetId?: string;
+  compression?: ImageCompression;
   radiusPt?: number;
   fill?: string;
   label?: string;

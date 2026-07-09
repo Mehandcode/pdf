@@ -19,6 +19,7 @@ export * from './objectGeometry';
 export * from './objectHitTest';
 export * from './pixelOps';
 export * from './rasterizePage';
+export * from './imageCodec';
 export * from './bakeGeometry';
 export * from './pngEncode';
 export * from './compressPdf';

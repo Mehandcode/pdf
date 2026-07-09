@@ -16,6 +16,7 @@ import { useViewerStore, type ActiveTool } from '../../stores/viewer';
 import { AnnotateToolbar, TOOL_DEFS } from '../annotate/AnnotateToolbar';
 import { AnnotationSidebar } from '../annotate/AnnotationSidebar';
 import { SignatureDialog } from '../annotate/SignatureDialog';
+import { ImageCompressPanel } from '../edit/ImageCompressPanel';
 import { ExportDialog } from '../export';
 import { ThumbnailGrid } from '../organizer';
 import { extractPositionedText } from '@pdfsuite/pdf-engine';
@@ -90,6 +91,7 @@ export function EditorPage(): JSX.Element {
   const saveError = useProjectStore((s) => s.saveError);
   const navVersion = useViewerStore((s) => s.navVersion);
   const sidebarOpen = useViewerStore((s) => s.sidebarOpen);
+  const selectedObject = useObjectsStore((s) => s.objects.find((o) => o.id === s.selectedId) ?? null);
 
   // ---- load / reload flow ----
   const startLoad = useCallback(
@@ -520,6 +522,7 @@ export function EditorPage(): JSX.Element {
         {engine && (
           <VirtualizedPageList ref={listRef} engine={engine} posRef={posRef} onScrollSettle={onScrollSettle} />
         )}
+        {selectedObject && selectedObject.type === 'image' && <ImageCompressPanel object={selectedObject} />}
         {sidebarOpen && (
           <AnnotationSidebar
             onNavigate={(p) => jumpTo(p, 'thumbnail')}

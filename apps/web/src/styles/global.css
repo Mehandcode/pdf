@@ -584,6 +584,25 @@ a {
   cursor: pointer;
 }
 
+/* Image compress panel (WS3 — Task 4) */
+.image-compress-panel {
+  width: 280px;
+  flex: none;
+  border-left: 1px solid var(--color-border, #d0d3da);
+  background: var(--color-surface, #fff);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.image-compress-panel h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
 /* Annotation sidebar */
 .annotation-sidebar {
   width: 320px;
