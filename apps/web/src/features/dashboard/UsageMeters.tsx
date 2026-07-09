@@ -32,6 +32,7 @@ export function UsageMeters({ entitlements }: { entitlements: EntitlementsDTO })
         used={usage.compressionsThisPeriod}
         max={limits.compressionsPerMonth}
       />
+      <Meter label="OCR pages this month" used={usage.ocrPagesThisPeriod} max={limits.ocrPagesPerMonth} />
     </div>
   );
 }

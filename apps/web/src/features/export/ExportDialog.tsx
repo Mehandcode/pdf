@@ -336,7 +336,12 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
               the underlying content is destroyed, not just hidden.
             </p>
             <div className="navbar-group">
-              <button type="button" className="btn btn-small" onClick={() => setStep({ kind: 'configure' })}>
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => setStep({ kind: 'configure' })}
+                title="Go back without redacting or exporting."
+              >
                 Cancel
               </button>
               <span className="navbar-spacer" />
@@ -344,6 +349,7 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
                 type="button"
                 className="btn btn-small btn-primary"
                 onClick={onConfirmRedaction}
+                title="Permanently redact these regions in the exported output and continue."
                 data-testid="export-redaction-confirm-continue"
               >
                 Redact and export
