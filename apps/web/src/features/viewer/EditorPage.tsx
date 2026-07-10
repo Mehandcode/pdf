@@ -12,7 +12,7 @@ import { useAnnotationsStore } from '../../stores/annotations';
 import { useObjectsStore } from '../../stores/objects';
 import { useOrganizerStore } from '../../stores/organizer';
 import { useProjectStore } from '../../stores/project';
-import { useViewerStore, type ActiveTool } from '../../stores/viewer';
+import { isObjectTool, useViewerStore, type ActiveTool } from '../../stores/viewer';
 import { AnnotateToolbar, TOOL_DEFS } from '../annotate/AnnotateToolbar';
 import { AnnotationSidebar } from '../annotate/AnnotationSidebar';
 import { SignatureDialog } from '../annotate/SignatureDialog';
@@ -46,14 +46,13 @@ const TOOL_MNEMONICS: Record<string, ActiveTool> = {
   i: 'image',
   b: 'blur',
   x: 'redaction',
+  o: 'text', // Add OCR text — the toolbar tooltip advertises 'O'
 };
 
-// WS3/WS4 — object-model modes that own the objects store (image/blur/redaction/text), as opposed
-// to the annotation tools. Used to route undo/redo, delete, and escape to the right store.
-// Exported for the keyboard-routing tests (EditorPage.keys.test.tsx).
-export function isObjectTool(tool: ActiveTool): boolean {
-  return tool === 'image' || tool === 'blur' || tool === 'redaction' || tool === 'text';
-}
+// WS3/WS4 — object-model modes that own the objects store. The predicate lives in stores/viewer.ts
+// so the toolbar's Undo/Redo buttons share the exact same routing as this keyboard map; re-exported
+// here for the keyboard-routing tests (EditorPage.keys.test.tsx).
+export { isObjectTool };
 
 const FEATURE_LABELS: Record<PremiumFeature, string> = { blur: 'Blur', redaction: 'Redaction' };
 

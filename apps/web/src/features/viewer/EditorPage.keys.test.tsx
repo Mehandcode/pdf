@@ -125,6 +125,15 @@ describe('EditorPage keyboard routing while the text tool is active', () => {
     expect(useViewerStore.getState().activeTool).toBe('text');
   });
 
+  it("the 'o' mnemonic activates the text tool (the toolbar tooltip advertises 'O')", () => {
+    const target = renderEditor();
+    expect(useViewerStore.getState().activeTool).toBe('select');
+
+    fireEvent.keyDown(target, { key: 'o' });
+
+    expect(useViewerStore.getState().activeTool).toBe('text');
+  });
+
   it('does NOT hijack keys originating inside a contenteditable (typing in a TextBox)', () => {
     renderEditor();
     useObjectsStore.getState().add(textObj());

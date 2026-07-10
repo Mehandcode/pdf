@@ -29,6 +29,13 @@ export const MAX_ZOOM = 8;
 // see the comment in ObjectLayer.tsx explaining why text objects are excluded from its object list.
 export type ActiveTool = ToolId | 'select' | 'eraser' | 'highlight' | 'image' | 'blur' | 'redaction' | 'text';
 
+/** WS3/WS4 — object-model modes that own the OBJECTS store (image/blur/redaction/text), as opposed
+ * to the annotation tools. Every undo/redo/delete/escape surface (EditorPage keyboard map AND the
+ * toolbar buttons) must route through this same predicate so they can never disagree. */
+export function isObjectTool(tool: ActiveTool): boolean {
+  return tool === 'image' || tool === 'blur' || tool === 'redaction' || tool === 'text';
+}
+
 export interface ScrollRequest {
   page: number;
   scrollFrac: number;

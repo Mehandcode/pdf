@@ -7,7 +7,7 @@ import type { EntitlementsDTO, PremiumFeature, ToolId } from '@pdfsuite/shared';
 import type { EngineContext } from '../../engine/EngineContext';
 import { useAnnotationsStore, type StyleToolId } from '../../stores/annotations';
 import { useObjectsStore } from '../../stores/objects';
-import { useViewerStore, type ActiveTool } from '../../stores/viewer';
+import { isObjectTool, useViewerStore, type ActiveTool } from '../../stores/viewer';
 import { OcrRunButton } from '../text/OcrRunButton';
 import { TextPropertiesPanel } from '../text/TextPropertiesPanel';
 import { ImageToolControls } from './ImageToolControls';
@@ -95,6 +95,12 @@ export function AnnotateToolbar({
   // Task 7 — the text-properties panel is keyed off SELECTION (any text object), not the active
   // tool, per 03-editor-expansion.md §4.4.
   const objects = useObjectsStore((s) => s.objects);
+  // Undo/Redo route to the OBJECTS store while an object tool is active — the same isObjectTool
+  // routing the EditorPage keyboard map uses (Ctrl+Z), so buttons and shortcut never disagree.
+  // Subscribing to the stack depths keeps button enablement fresh.
+  const objCanUndo = useObjectsStore((s) => s.undoStack.length > 0);
+  const objCanRedo = useObjectsStore((s) => s.redoStack.length > 0);
+  const objectMode = isObjectTool(activeTool);
   const selectedObjectId = useObjectsStore((s) => s.selectedId);
   const selectedObject = objects.find((o) => o.id === selectedObjectId);
   const selectedTextObject = selectedObject?.type === 'text' ? selectedObject : null;
@@ -301,9 +307,9 @@ export function AnnotateToolbar({
         <button
           type="button"
           className="btn btn-major"
-          onClick={() => undo(currentPage)}
-          disabled={!canUndo(currentPage)}
-          aria-label="Undo on this page"
+          onClick={() => (objectMode ? useObjectsStore.getState().undo() : undo(currentPage))}
+          disabled={objectMode ? !objCanUndo : !canUndo(currentPage)}
+          aria-label={objectMode ? 'Undo object change' : 'Undo on this page'}
           title="Undo the last change on this page (Ctrl+Z)."
           data-testid="undo"
         >
@@ -312,9 +318,9 @@ export function AnnotateToolbar({
         <button
           type="button"
           className="btn btn-major"
-          onClick={() => redo(currentPage)}
-          disabled={!canRedo(currentPage)}
-          aria-label="Redo on this page"
+          onClick={() => (objectMode ? useObjectsStore.getState().redo() : redo(currentPage))}
+          disabled={objectMode ? !objCanRedo : !canRedo(currentPage)}
+          aria-label={objectMode ? 'Redo object change' : 'Redo on this page'}
           title="Redo the change you undid (Ctrl+Shift+Z)."
           data-testid="redo"
         >

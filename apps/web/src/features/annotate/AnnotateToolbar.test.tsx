@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { PremiumFeature, TextObject } from '@pdfsuite/shared';
 import { useViewerStore } from '../../stores/viewer';
 import { useAnnotationsStore } from '../../stores/annotations';
@@ -175,5 +175,45 @@ describe('AnnotateToolbar text tool (Task 7)', () => {
     useObjectsStore.getState().select('img1');
     renderToolbar();
     expect(screen.queryByTestId('text-properties-panel')).toBeNull();
+  });
+});
+
+describe('AnnotateToolbar Undo/Redo routing (object tools vs annotations)', () => {
+  it('routes Undo to the OBJECTS store while an object tool is active (same routing as Ctrl+Z)', () => {
+    useObjectsStore.getState().add(textObj()); // one undoable objects op
+    useViewerStore.getState().setActiveTool('text');
+    renderToolbar();
+    expect(useObjectsStore.getState().objects).toHaveLength(1);
+
+    const undoBtn = screen.getByTestId('undo');
+    expect(undoBtn.hasAttribute('disabled')).toBe(false); // enabled off the objects stack
+    fireEvent.click(undoBtn);
+
+    expect(useObjectsStore.getState().objects).toHaveLength(0); // objects undo fired
+    expect(useObjectsStore.getState().canRedo()).toBe(true);
+  });
+
+  it('routes Redo to the OBJECTS store while an object tool is active', () => {
+    useObjectsStore.getState().add(textObj());
+    useObjectsStore.getState().undo();
+    useViewerStore.getState().setActiveTool('image'); // any object tool
+    renderToolbar();
+
+    const redoBtn = screen.getByTestId('redo');
+    expect(redoBtn.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(redoBtn);
+
+    expect(useObjectsStore.getState().objects).toHaveLength(1); // objects redo fired
+  });
+
+  it('keeps routing Undo to the ANNOTATIONS store for non-object tools, even with objects history present', () => {
+    useObjectsStore.getState().add(textObj()); // objects stack non-empty...
+    useViewerStore.getState().setActiveTool('pen'); // ...but an annotation tool is active
+    renderToolbar();
+
+    // No annotation history on the current page -> the button is disabled (annotation routing),
+    // NOT enabled off the objects stack.
+    expect(screen.getByTestId('undo').hasAttribute('disabled')).toBe(true);
+    expect(useObjectsStore.getState().objects).toHaveLength(1); // untouched
   });
 });

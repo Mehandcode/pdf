@@ -3,9 +3,16 @@
 // block) but is keyed off object SELECTION rather than the active tool (03-editor-expansion.md
 // §4.4) — shown whenever a text object is selected, whichever tool happens to be active. Each
 // control writes exactly one store `update` (no local draft state — text properties are simple
-// scalar fields, unlike TextBox's content/bounds which need a working-copy commit dance).
+// scalar fields), EXCEPT font size: typing there fires a change per keystroke, so it uses the same
+// working-copy commit dance as TextBox (draft state, commit once on blur/Enter) — one undo entry
+// per adjustment instead of one per keystroke — and clamps to the schema's legal range.
+import { useEffect, useState } from 'react';
 import type { FontFamily, TextObject } from '@pdfsuite/shared';
 import { useObjectsStore, type ObjectPatch } from '../../stores/objects';
+
+// TextObjectSchema.fontSize bounds (packages/shared/src/objects.ts): .min(1).max(1600).
+const FONT_SIZE_MIN = 1;
+const FONT_SIZE_MAX = 1600;
 
 const FAMILIES: { id: FontFamily; label: string }[] = [
   { id: 'sans', label: 'Sans' },
@@ -26,6 +33,25 @@ export interface TextPropertiesPanelProps {
 export function TextPropertiesPanel({ object }: TextPropertiesPanelProps): JSX.Element {
   const patch = (p: ObjectPatch): void => useObjectsStore.getState().update(object.id, p);
 
+  // Font-size draft: committed once on blur/Enter, not per keystroke. Kept in sync when the
+  // object's own value changes underneath (undo, selecting a different object).
+  const [sizeDraft, setSizeDraft] = useState(String(object.fontSize));
+  useEffect(() => {
+    setSizeDraft(String(object.fontSize));
+  }, [object.id, object.fontSize]);
+
+  const commitFontSize = (): void => {
+    const trimmed = sizeDraft.trim();
+    const n = trimmed === '' ? Number.NaN : Number(trimmed); // Number('') is 0 — treat empty as unparseable
+    if (!Number.isFinite(n)) {
+      setSizeDraft(String(object.fontSize)); // unparseable — revert, no store write
+      return;
+    }
+    const clamped = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, n));
+    setSizeDraft(String(clamped));
+    if (clamped !== object.fontSize) patch({ fontSize: clamped }); // ONE undo entry per adjustment
+  };
+
   return (
     <span className="toolbar-field" role="group" aria-label="Text properties" data-testid="text-properties-panel">
       <select
@@ -44,10 +70,17 @@ export function TextPropertiesPanel({ object }: TextPropertiesPanelProps): JSX.E
         type="number"
         aria-label="Font size"
         title="Change the font size (in points) of this text."
-        min={1}
-        max={1600}
-        value={object.fontSize}
-        onChange={(e) => patch({ fontSize: Number(e.target.value) })}
+        min={FONT_SIZE_MIN}
+        max={FONT_SIZE_MAX}
+        value={sizeDraft}
+        onChange={(e) => setSizeDraft(e.target.value)}
+        onBlur={commitFontSize}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commitFontSize();
+          }
+        }}
         style={{ width: 56 }}
       />
       <input
