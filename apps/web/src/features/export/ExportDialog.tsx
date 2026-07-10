@@ -124,6 +124,7 @@ export function ExportDialog({ engine, entitlements, onClose }: ExportDialogProp
           registry,
           pages,
           selection,
+          objects, // engine-level redaction guard (REDACTION_UNSUPPORTED) — backstop behind the UI lockout
           docMetadata: dto.docMetadata,
           onProgress: (p) => setStep({ kind: 'generating', progress: p }),
           signal: signal.signal,
@@ -460,6 +461,8 @@ function describeExportError(err: ExportError): string {
       return 'A referenced document could not be found.';
     case 'RASTERIZER_REQUIRED':
       return 'This document has blur/redaction regions that require page rendering support, which is unavailable in this browser.';
+    case 'REDACTION_UNSUPPORTED':
+      return 'This project contains redactions, which DOCX cannot honor. Export as PDF instead.';
     default:
       return err.message;
   }

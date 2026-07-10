@@ -2,7 +2,7 @@
 // Annotations are NOT exported (text-content only); `PageRef.rotation` is ignored (text order is
 // rotation-independent in extraction space).
 import { Document, Packer, Paragraph, TextRun } from 'docx';
-import type { PageRef } from '@pdfsuite/shared';
+import type { DocObject, PageRef } from '@pdfsuite/shared';
 import type { DocMetadata } from './exportPdf';
 import type { DocumentRegistry } from './docSource';
 import { ExportError } from './errors';
@@ -15,6 +15,11 @@ export interface ExportDocxInput {
   registry: DocumentRegistry;
   pages: PageRef[];
   selection?: number[];
+  /** WS3/WS4 page objects — passed so the redaction guard below can see them. DOCX exports text
+   * content only (no image/blur/text-object rendering), but a redaction in scope is a hard error:
+   * DOCX cannot honor redaction's destruction guarantee, so exporting would leak the "redacted"
+   * text. The dialog also disables DOCX in that case; this engine-level guard is the backstop. */
+  objects?: DocObject[];
   docMetadata: DocMetadata;
   onProgress?: (p: { phase: 'extract' | 'build'; done: number; total: number }) => void;
   signal?: AbortSignal;
@@ -70,9 +75,21 @@ export function reconstructPage(items: readonly PositionedItem[]): string[] {
 }
 
 export async function exportDocx(input: ExportDocxInput): Promise<Blob> {
-  const { registry, pages, selection, docMetadata, onProgress, signal } = input;
-  const plan = planSelection(pages, [], selection);
+  const { registry, pages, selection, objects = [], docMetadata, onProgress, signal } = input;
+  const plan = planSelection(pages, [], selection, objects);
   const yieldState = createYieldState();
+
+  // Redaction guard (mirrors exportPdf's RASTERIZER_REQUIRED fail-fast): a redaction object in
+  // the export scope makes DOCX export unsafe — the extracted text would include exactly the
+  // content the user marked for destruction. Selection-aware: a selection excluding every
+  // redacted page exports fine.
+  for (const list of plan.objectsByOutputIndex.values()) {
+    for (const o of list) {
+      if (o.type === 'redaction') {
+        throw new ExportError('REDACTION_UNSUPPORTED', 'DOCX export cannot honor redactions — export as PDF instead.');
+      }
+    }
+  }
 
   const pagesOfParagraphs: string[][] = [];
   for (let i = 0; i < plan.orderedRefs.length; i++) {

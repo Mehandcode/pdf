@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import type { PageRef } from '@pdfsuite/shared';
+import type { DocObject, PageRef } from '@pdfsuite/shared';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { DocumentRegistry, DocumentSource } from './docSource';
 import { exportDocx, reconstructPage } from './exportDocx';
@@ -126,5 +126,27 @@ describe('exportDocx — end-to-end with mocked pdf.js pages', () => {
     const zip = await JSZip.loadAsync(buf);
     const xml = await zip.file('word/document.xml')!.async('string');
     expect(xml).toContain('Only this one');
+  });
+
+  it('throws REDACTION_UNSUPPORTED when a redaction object is in scope (DOCX cannot honor destruction)', async () => {
+    const registry = fakeRegistry([fakePageWithText('SECRET-SHOULD-NOT-LEAK'), fakePageWithText('other')]);
+    const objects: DocObject[] = [
+      { id: 'dddddddd-dddd-4ddd-8ddd-000000000001', type: 'redaction', page: 0, bounds: { x: 0, y: 0, width: 10, height: 10 }, fill: '#000000' },
+    ];
+    await expect(exportDocx({ registry, pages, objects, docMetadata: {} })).rejects.toMatchObject({
+      code: 'REDACTION_UNSUPPORTED',
+    });
+  });
+
+  it('does NOT throw when a selection excludes the only redacted page', async () => {
+    const registry = fakeRegistry([fakePageWithText('redacted page'), fakePageWithText('clean page')]);
+    const objects: DocObject[] = [
+      { id: 'dddddddd-dddd-4ddd-8ddd-000000000002', type: 'redaction', page: 0, bounds: { x: 0, y: 0, width: 10, height: 10 }, fill: '#000000' },
+    ];
+    const blob = await exportDocx({ registry, pages, objects, docMetadata: {}, selection: [1] });
+    const buf = Buffer.from(await blob.arrayBuffer());
+    const zip = await JSZip.loadAsync(buf);
+    const xml = await zip.file('word/document.xml')!.async('string');
+    expect(xml).toContain('clean page');
   });
 });

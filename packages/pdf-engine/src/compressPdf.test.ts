@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFName, degrees } from 'pdf-lib';
 import type { PageRasterizer } from './exportPdf';
 import type { ImageDataLike } from './rasterCompare';
 import { compressPdfAggressive, compressPdfTidy, estimateAggressiveSizeBytes } from './compressPdf';
@@ -111,6 +111,38 @@ describe('compressPdfAggressive', () => {
       { done: 1, total: 2 },
       { done: 2, total: 2 },
     ]);
+  });
+
+  it('a rotated (/Rotate 90) page survives aggressive compression with the correct orientation', async () => {
+    // Same convention as exportPdf's redaction flatten (see the redaction rotated-page test):
+    // the rasterizer bakes the effective rotation into the bitmap and reports SWAPPED widthPt/
+    // heightPt, and the output page is built at that rendered orientation with /Rotate 0 —
+    // visually identical to the rotated source.
+    const doc = await PDFDocument.create();
+    const p = doc.addPage([300, 400]);
+    p.setRotation(degrees(90));
+    const input = await doc.save();
+
+    // Rotation-aware fake rasterizer (mirrors exportPdf.redaction.test.ts's fakeRasterize).
+    const rasterize: PageRasterizer = vi.fn(async (pdfBytes: Uint8Array, pageIndex: number, dpi: number) => {
+      const d = await PDFDocument.load(pdfBytes);
+      const page = d.getPage(pageIndex);
+      const { width, height } = page.getSize();
+      const rot = (((page.getRotation().angle % 360) + 360) % 360) as 0 | 90 | 180 | 270;
+      const [widthPt, heightPt] = rot === 90 || rot === 270 ? [height, width] : [width, height];
+      const scale = dpi / 72;
+      const w = Math.max(1, Math.round(widthPt * scale));
+      const h = Math.max(1, Math.round(heightPt * scale));
+      return { img: { width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(255) }, widthPt, heightPt, rotation: rot };
+    });
+    const encodeJpeg = async () => tinyJpegBytes();
+
+    const out = await compressPdfAggressive(input, { rasterize, encodeJpeg });
+    const outDoc = await PDFDocument.load(out);
+    expect(outDoc.getPageCount()).toBe(1);
+    const outPage = outDoc.getPage(0);
+    expect(outPage.getSize()).toEqual({ width: 400, height: 300 }); // rendered (swapped) orientation
+    expect(outPage.getRotation().angle % 360).toBe(0); // rotation baked into the bitmap, /Rotate 0
   });
 
   it('rejects with CANCELLED when the signal is already aborted', async () => {
