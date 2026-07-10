@@ -18,6 +18,12 @@ const exportPdfMock = vi.hoisted(() => vi.fn());
 const compressPdfTidyMock = vi.hoisted(() => vi.fn());
 const compressPdfAggressiveMock = vi.hoisted(() => vi.fn());
 const getAssetContentMock = vi.hoisted(() => vi.fn());
+const downloadBlobMock = vi.hoisted(() => vi.fn());
+
+vi.mock('../export/deliver', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../export/deliver')>();
+  return { ...actual, downloadBlob: downloadBlobMock };
+});
 
 vi.mock('../../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/client')>();
@@ -104,13 +110,14 @@ afterEach(() => {
   compressPdfTidyMock.mockReset();
   compressPdfAggressiveMock.mockReset();
   getAssetContentMock.mockReset();
+  downloadBlobMock.mockReset();
   useProjectStore.getState().reset();
   useAnnotationsStore.getState().reset();
   useObjectsStore.getState().reset();
 });
 
 describe('CompressPdfDialog — metering order (Task 5)', () => {
-  it('Tidy mode (default) never calls consume', async () => {
+  it('Tidy mode (default): RUNNING never calls consume (only its download is metered — see the download describe)', async () => {
     exportPdfMock.mockResolvedValue(fakeExportedBlob(new Uint8Array([1, 2, 3])));
     compressPdfTidyMock.mockResolvedValue({ bytes: new Uint8Array([1]), beforeBytes: 1, afterBytes: 1 });
     setup();
@@ -168,6 +175,68 @@ describe('CompressPdfDialog — metering order (Task 5)', () => {
     fireEvent.click(screen.getByTestId('compress-retry'));
     await waitFor(() => expect(compressPdfAggressiveMock).toHaveBeenCalledTimes(1));
     expect(consumeMock).toHaveBeenCalledTimes(1); // not re-consumed
+  });
+});
+
+describe('CompressPdfDialog — tidy download is metered as an export (§4.4 metering amendment)', () => {
+  async function runTidyToReady(): Promise<void> {
+    exportPdfMock.mockResolvedValue(fakeExportedBlob(new Uint8Array([1, 2, 3])));
+    compressPdfTidyMock.mockResolvedValue({ bytes: new Uint8Array([1]), beforeBytes: 3, afterBytes: 1 });
+    setup();
+    fireEvent.click(screen.getByTestId('compress-run'));
+    await waitFor(() => expect(screen.getByTestId('compress-download')).toBeTruthy());
+  }
+
+  it("tidy Download consumes one 'export' credit BEFORE delivering the file", async () => {
+    consumeMock.mockResolvedValue(undefined);
+    await runTidyToReady();
+    expect(consumeMock).not.toHaveBeenCalled(); // running tidy stayed free
+
+    fireEvent.click(screen.getByTestId('compress-download'));
+    await waitFor(() => expect(downloadBlobMock).toHaveBeenCalledTimes(1));
+    expect(consumeMock).toHaveBeenCalledWith('export');
+    // Grant strictly precedes delivery.
+    expect(consumeMock.mock.invocationCallOrder[0]).toBeLessThan(downloadBlobMock.mock.invocationCallOrder[0]);
+  });
+
+  it('re-downloading the same tidy artifact does not re-consume (held grant per artifact)', async () => {
+    consumeMock.mockResolvedValue(undefined);
+    await runTidyToReady();
+
+    fireEvent.click(screen.getByTestId('compress-download'));
+    await waitFor(() => expect(downloadBlobMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId('compress-download'));
+    await waitFor(() => expect(downloadBlobMock).toHaveBeenCalledTimes(2));
+
+    expect(consumeMock).toHaveBeenCalledTimes(1); // one export credit for this artifact
+  });
+
+  it('a free user at the export cap gets the export upsell and NO download', async () => {
+    const { ApiError } = await import('../../api/client');
+    consumeMock.mockRejectedValue(
+      new ApiError('LIMIT_EXCEEDED', 'nope', 403, { limit: 5, used: 5, resetsAt: '2026-08-01T00:00:00.000Z' }),
+    );
+    await runTidyToReady();
+
+    fireEvent.click(screen.getByTestId('compress-download'));
+    await waitFor(() => expect(screen.getByText(/free exports this month/)).toBeTruthy());
+    expect(downloadBlobMock).not.toHaveBeenCalled();
+  });
+
+  it("Aggressive consumes only 'compress' — its download does NOT additionally consume an export (no double charge)", async () => {
+    consumeMock.mockResolvedValue(undefined);
+    exportPdfMock.mockResolvedValue(fakeExportedBlob(new Uint8Array([1, 2, 3])));
+    compressPdfAggressiveMock.mockResolvedValue(new Uint8Array([1, 2, 3]));
+    setup();
+    fireEvent.click(screen.getByTestId('compress-mode-aggressive'));
+    fireEvent.click(screen.getByTestId('compress-run'));
+    await waitFor(() => expect(screen.getByTestId('compress-download')).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId('compress-download'));
+    await waitFor(() => expect(downloadBlobMock).toHaveBeenCalledTimes(1));
+
+    expect(consumeMock).toHaveBeenCalledTimes(1);
+    expect(consumeMock).toHaveBeenCalledWith('compress');
   });
 });
 

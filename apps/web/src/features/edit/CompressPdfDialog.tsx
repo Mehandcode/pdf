@@ -1,15 +1,18 @@
 // CompressPdfDialog.tsx (Task 5, 03-editor-expansion.md §4.4): top-level "Compress PDF" action
 // with two honest modes. Tidy (default) is lossless — text stays selectable, savings are modest —
-// and is FREE/unmetered. Aggressive rasterizes every page to a JPEG at the chosen DPI/quality:
-// much bigger savings on scanned/image-heavy PDFs, but destroys selectable text, and consumes one
-// of the plan's monthly `compress` credits — grant BEFORE any engine work runs (same
-// grant-before-engine contract as ExportDialog, §4.2), never re-consumed on retry.
+// and is FREE TO RUN; downloading its output is metered as an EXPORT (product decision, §4.4
+// metering amendment: the tidy output is a full composed export of the project, so an unmetered
+// download would bypass the export meter). Aggressive rasterizes every page to a JPEG at the
+// chosen DPI/quality: much bigger savings on scanned/image-heavy PDFs, but destroys selectable
+// text, and consumes one of the plan's monthly `compress` credits — grant BEFORE any engine work
+// runs (same grant-before-engine contract as ExportDialog, §4.2), never re-consumed on retry; its
+// download is NOT additionally metered (no double charge).
 //
 // Input bytes are the CURRENT PROJECT's composed export: `exportPdf` bakes annotations/objects
 // first (same call shape as ExportDialog, via the shared `collectImageAssets` helper), THEN the
 // compress engine runs on those bytes — one honest pipeline, no drift. The internal `exportPdf`
 // call here is an implementation detail, not a user-facing export — it never consumes an 'export'
-// credit, and this dialog only ever consumes 'compress' (and only for Aggressive).
+// credit by itself.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -38,7 +41,7 @@ type Step =
   | { kind: 'granting' }
   | { kind: 'generating'; progress: { done: number; total: number } | null }
   | { kind: 'ready'; blob: Blob; filename: string; beforeBytes: number; afterBytes: number }
-  | { kind: 'upsell'; used: number; limit: number; resetsAt: string | null }
+  | { kind: 'upsell'; meter: 'compress' | 'export'; used: number; limit: number; resetsAt: string | null }
   | { kind: 'error'; message: string };
 
 const MIN_DPI = 150;
@@ -67,15 +70,19 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
   // One grant per generation attempt, same contract as ExportDialog (§4.2 "one grant per
   // generation"); retry after an ENGINE (not grant) failure reuses the held grant, no re-consume.
   const grantedRef = useRef(false);
+  // Tidy-download export grant (§4.4 metering amendment): held per generated artifact so
+  // re-downloading the same result never double-charges; reset when a new generation starts.
+  const exportGrantedRef = useRef(false);
+  const [downloadBusy, setDownloadBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   const meter = useMemo(() => {
     if (!entitlements) return null;
     const limit = entitlements.limits.compressionsPerMonth;
     const used = entitlements.usage.compressionsThisPeriod;
-    if (limit === -1) return 'Unlimited aggressive compressions this month. Tidy is always free.';
+    if (limit === -1) return 'Unlimited aggressive compressions this month. Tidy is free to run.';
     const remaining = Math.max(0, limit - used);
-    return `${remaining} of ${limit} aggressive compressions left this month. Tidy is always free.`;
+    return `${remaining} of ${limit} aggressive compressions left this month. Tidy is free to run.`;
   }, [entitlements]);
 
   // Compress composes the WHOLE project (no page selection), so every redaction object is in
@@ -121,6 +128,7 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
     if (!dto) return;
     const controller = new AbortController();
     abortRef.current = controller;
+    exportGrantedRef.current = false; // a new artifact — its (tidy) download is a fresh metered export
     setStep({ kind: 'generating', progress: null });
     try {
       const registry = engine.docs.asDocumentRegistry();
@@ -191,7 +199,13 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
       (err: unknown) => {
         if (err instanceof ApiError && (err.code === 'LIMIT_EXCEEDED' || err.code === 'PLAN_REQUIRED')) {
           const details = err.details as { limit?: number; used?: number; resetsAt?: string } | undefined;
-          setStep({ kind: 'upsell', used: details?.used ?? 0, limit: details?.limit ?? 0, resetsAt: details?.resetsAt ?? null });
+          setStep({
+            kind: 'upsell',
+            meter: 'compress',
+            used: details?.used ?? 0,
+            limit: details?.limit ?? 0,
+            resetsAt: details?.resetsAt ?? null,
+          });
           return;
         }
         if (err instanceof ApiError && err.code === 'AUTH_REQUIRED') {
@@ -228,6 +242,7 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
   // compression attempt (mirrors ExportDialog's format/selection invalidation, §4.2).
   const invalidate = useCallback((): void => {
     grantedRef.current = false;
+    exportGrantedRef.current = false;
     abortRef.current?.abort();
     setStep({ kind: 'configure' });
   }, []);
@@ -261,9 +276,41 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
   }, []);
 
   const onDownload = useCallback((): void => {
-    if (step.kind !== 'ready') return;
-    downloadBlob(step.blob, step.filename);
-  }, [step]);
+    if (step.kind !== 'ready' || downloadBusy) return;
+    // Aggressive already consumed a 'compress' credit for this artifact — its download is not
+    // additionally metered (no double charge). Tidy is free to RUN, but downloading its output is
+    // metered as an EXPORT (§4.4 metering amendment: the output is a full composed export, so an
+    // unmetered download would bypass the export meter). Grant-before-delivery, same
+    // grant-then-run pattern as ExportDialog; the grant is held per artifact so a re-download of
+    // the same result never re-consumes.
+    if (mode === 'aggressive' || exportGrantedRef.current) {
+      downloadBlob(step.blob, step.filename);
+      return;
+    }
+    setDownloadBusy(true);
+    entitlementsApi.consume('export').then(
+      () => {
+        exportGrantedRef.current = true;
+        setDownloadBusy(false);
+        downloadBlob(step.blob, step.filename);
+      },
+      (err: unknown) => {
+        setDownloadBusy(false);
+        if (err instanceof ApiError && (err.code === 'LIMIT_EXCEEDED' || err.code === 'PLAN_REQUIRED')) {
+          const details = err.details as { limit?: number; used?: number; resetsAt?: string } | undefined;
+          setStep({
+            kind: 'upsell',
+            meter: 'export',
+            used: details?.used ?? 0,
+            limit: details?.limit ?? 0,
+            resetsAt: details?.resetsAt ?? null,
+          });
+          return;
+        }
+        setStep({ kind: 'error', message: err instanceof Error ? err.message : 'Could not verify your plan.' });
+      },
+    );
+  }, [step, mode, downloadBusy]);
 
   const savingsPct =
     step.kind === 'ready' && step.beforeBytes > 0 ? Math.round((1 - step.afterBytes / step.beforeBytes) * 100) : 0;
@@ -279,10 +326,10 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
               <span>Mode</span>
               <div className="navbar-group">
                 <label
-                  title="Lossless — strips metadata bloat and re-serializes the file. Keeps all text selectable. Modest savings. Free and unmetered."
+                  title="Lossless — strips metadata bloat and re-serializes the file. Keeps all text selectable. Modest savings. Free to run; downloading the result uses one of your monthly exports."
                 >
                   <input type="radio" checked={mode === 'tidy'} onChange={() => changeMode('tidy')} data-testid="compress-mode-tidy" /> Tidy
-                  (free)
+                  (free to run)
                 </label>
                 <label title="Rasterizes every page to a JPEG image. Can shrink scanned or image-heavy PDFs a lot, but text is no longer selectable. Uses one of your monthly compressions.">
                   <input
@@ -437,10 +484,15 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
                 type="button"
                 className="btn btn-small btn-primary"
                 onClick={onDownload}
-                title="Download the compressed PDF."
+                disabled={downloadBusy}
+                title={
+                  mode === 'tidy'
+                    ? 'Download the compressed PDF — uses one of your monthly exports.'
+                    : 'Download the compressed PDF.'
+                }
                 data-testid="compress-download"
               >
-                Download
+                {downloadBusy ? 'Checking your plan…' : 'Download'}
               </button>
             </div>
           </>
@@ -449,7 +501,9 @@ export function CompressPdfDialog({ engine, entitlements, onClose }: CompressPdf
         {step.kind === 'upsell' && (
           <>
             <p className="alert-error" role="alert">
-              You&apos;ve used {step.used}/{step.limit} free aggressive compressions this month.
+              {step.meter === 'export'
+                ? `You've used ${step.used}/${step.limit} free exports this month — downloading a compressed PDF counts as an export.`
+                : `You've used ${step.used}/${step.limit} free aggressive compressions this month.`}
               {step.resetsAt ? ` Resets ${new Date(step.resetsAt).toLocaleDateString()}.` : ''}
             </p>
             <div className="navbar-group">

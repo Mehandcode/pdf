@@ -46,7 +46,9 @@ pure `cropImageData`), `objectGeometry`/`objectHitTest`, `useObjectsStore` (snap
    `PremiumFeature = 'blur' | 'redaction'` (free `[]`, premium both). Image and manual-text tools
    are free-plan features (they drive conversion by exercising save/export limits); OCR is gated
    by its meter alone; aggressive compression by its meter alone. Tidy compression is free and
-   unmetered (it is cheap and honest).
+   unmetered (it is cheap and honest). AMENDMENT (2026-07, product decision): Tidy compression is
+   free to RUN, but downloading its output is metered as an export — the tidy output is a full
+   composed export of the project, so an unmetered download would bypass the export meter.
 5. **Highlight stays a rect-preset**; **redaction flattens the whole page** (Option C);
    **blur is honestly non-secure** — all as reconciled in the overview spec. Confirmed, closed.
 
