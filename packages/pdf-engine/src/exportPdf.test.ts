@@ -367,6 +367,52 @@ describe('exportPdf — image objects (WS2)', () => {
     expect(xobjs!.keys().length).toBeGreaterThan(0);
   });
 
+  it('throws UNKNOWN_ASSET when image objects are in scope but NO assets registry was provided (no silent skip)', async () => {
+    const bytesA = await makeSourceBytes([[100, 100]]);
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [
+      {
+        id: makeId(),
+        type: 'image',
+        page: 0,
+        bounds: { x: 0, y: 0, width: 10, height: 10 },
+        rotation: 0,
+        opacity: 1,
+        asset: { assetId: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000009', sha256: 's', mime: 'image/png', naturalWidth: 1, naturalHeight: 1 },
+      },
+    ];
+    // No `assets` — previously this silently skipped the image (data loss vs. what the viewer shows).
+    await expect(exportPdf({ registry, pages, annotations: [], objects, docMetadata: {} })).rejects.toMatchObject({
+      code: 'UNKNOWN_ASSET',
+    });
+  });
+
+  it('does NOT require an assets registry when the selection excludes every image-bearing page', async () => {
+    const bytesA = await makeSourceBytes([
+      [100, 100],
+      [100, 100],
+    ]);
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [
+      { id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 },
+      { id: 'p1', documentId: DOC_A, sourcePageIndex: 1, rotation: 0 },
+    ];
+    const objects: DocObject[] = [
+      {
+        id: makeId(),
+        type: 'image',
+        page: 0,
+        bounds: { x: 0, y: 0, width: 10, height: 10 },
+        rotation: 0,
+        opacity: 1,
+        asset: { assetId: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000010', sha256: 's', mime: 'image/png', naturalWidth: 1, naturalHeight: 1 },
+      },
+    ];
+    const blob = await exportPdf({ registry, pages, annotations: [], objects, docMetadata: {}, selection: [1] });
+    expect(blob.type).toBe('application/pdf');
+  });
+
   it('throws UNKNOWN_ASSET when an image object has no resolvable bytes', async () => {
     const bytesA = await makeSourceBytes([[100, 100]]);
     const registry = makeRegistry({ [DOC_A]: bytesA });

@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { fileURLToPath } from 'node:url';
-import { PDFDict, PDFDocument, PDFName, rgb } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream, rgb } from 'pdf-lib';
 import type { DocObject, PageRef } from '@pdfsuite/shared';
 import type { DocumentRegistry, DocumentSource } from './docSource';
 import type { PageRasterizer } from './exportPdf';
@@ -404,6 +404,89 @@ describe('exportPdf — blur non-guarantee (blur != redaction)', () => {
     expect(xobjects!.keys().length).toBeGreaterThan(0);
     // blur is non-destructive: the page keeps its own Font resource (still vector, not flattened).
     expect(resources?.lookup(PDFName.of('Font'))).toBeDefined();
+  });
+});
+
+describe('exportPdf — layering matches the screen (architect decision: screen order is canonical)', () => {
+  // Screen stack: ObjectLayer z2 (images + blur overlays) < AnnotationLayer z3 < EditLayer text z4.
+  // Export must draw: images -> blur bake -> annotations -> text. Pinned via content-stream
+  // operator order: the blur overlay's image draw (Do) must precede the annotation's stroke ops,
+  // which must precede the text object's glyph run — i.e. the blur obscures only page content
+  // beneath it while annotations and text stay sharp above it, text above annotations.
+  it('draws blur overlay BELOW annotations, and annotations BELOW text objects (content-stream order)', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]);
+    const bytesA = await doc.save();
+    const registry = makeRegistry({ [DOC_A]: bytesA });
+    const pages: PageRef[] = [{ id: 'p0', documentId: DOC_A, sourcePageIndex: 0, rotation: 0 }];
+    const objects: DocObject[] = [
+      // Blur region overlapping both the annotation and the text object below.
+      { id: makeId(), type: 'blur', page: 0, bounds: { x: 10, y: 280, width: 220, height: 60 }, radiusPt: 6 },
+      {
+        id: makeId(),
+        type: 'text',
+        page: 0,
+        bounds: { x: 20, y: 300, width: 200, height: 24 },
+        content: 'TOP-TEXT-42',
+        fontFamily: 'sans',
+        fontSize: 14,
+        bold: false,
+        italic: false,
+        color: '#0000FF',
+        align: 'left',
+        lineHeight: 1.2,
+        opacity: 1,
+        source: 'manual',
+      },
+    ];
+    const annotations = [
+      {
+        id: makeId(),
+        page: 0,
+        author: 'A',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        tool: 'pen' as const,
+        pointsOrBounds: { type: 'points' as const, points: [{ x: 20, y: 290 }, { x: 200, y: 330 }] },
+        color: '#00FF00', // -> "0 1 0 RG" stroking-color op, the annotation's stream marker
+        thickness: 3,
+        opacity: 1,
+        content: null,
+      },
+    ];
+
+    const blob = await exportPdf({ registry, pages, annotations, objects, docMetadata: {}, rasterize: fakeRasterize });
+    const bytes = await blobToBytes(blob);
+
+    // The text object stays extractable, sharp above the blur (same style as the blur tests).
+    const pdfjsDoc = await getPdfjsDoc(bytes);
+    const p = await pdfjsDoc.getPage(1);
+    const items = await extractPositionedText(p);
+    expect(items.map((i) => i.str).join(' ')).toContain('TOP-TEXT-42');
+    await pdfjsDoc.destroy();
+
+    // Content-stream order pin. All page draws land in one appended content stream in draw order;
+    // decode every (Flate-compressed at save time) stream, find the one carrying all three
+    // markers, and assert their relative positions.
+    const out = await PDFDocument.load(bytes);
+    const textHex = Buffer.from('TOP-TEXT-42', 'latin1').toString('hex').toUpperCase();
+    let pinned = false;
+    for (const [, obj] of out.context.enumerateIndirectObjects()) {
+      if (!(obj instanceof PDFRawStream)) continue;
+      let content: string;
+      try {
+        content = Buffer.from(decodePDFRawStream(obj).decode()).toString('latin1').toUpperCase();
+      } catch {
+        continue; // non-decodable (e.g. image data) — not the content stream we're after
+      }
+      const idxBlurDo = content.indexOf(' DO'); // blur overlay image draw (only Do on this page — no image objects)
+      const idxAnnStroke = content.indexOf('0 1 0 RG'); // annotation's stroking color
+      const idxText = content.indexOf(textHex); // text object's glyph run (hex-encoded)
+      if (idxBlurDo === -1 || idxAnnStroke === -1 || idxText === -1) continue;
+      expect(idxBlurDo).toBeLessThan(idxAnnStroke);
+      expect(idxAnnStroke).toBeLessThan(idxText);
+      pinned = true;
+    }
+    expect(pinned).toBe(true);
   });
 });
 

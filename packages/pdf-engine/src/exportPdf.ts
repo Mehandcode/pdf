@@ -407,47 +407,38 @@ export async function exportPdf(input: ExportPdfInput): Promise<Blob> {
     await maybeYield(yieldState, signal);
   }
 
-  // -- phase draw-objects + draw-annotations ----------------------------------------------
+  // -- draw phases (architect decision: SCREEN order is canonical) --------------------------
+  // On screen the stack is ObjectLayer z2 (images, with blur overlays over them) < AnnotationLayer
+  // z3 < EditLayer text z4. Export mirrors it exactly: (1) image objects, (2) the blur overlay
+  // bake — so blur obscures only page content beneath it (source raster + inserted images), (3)
+  // annotations, (4) manual/OCR text objects on top. Annotations and text stay SHARP above a blur,
+  // and text sits above annotation marks, matching what the viewer shows. Redaction is untouched
+  // by this ordering: its whole-page flatten (below) destroys every layer regardless.
   const ctx = makeDrawCtx(out);
   let objTotal = 0;
   for (const list of plan.objectsByOutputIndex.values())
     for (const o of list) if (o.type === 'image' || o.type === 'text') objTotal += 1;
   let objN = 0;
-  let annTotal = 0;
-  for (const list of plan.annotationsByOutputIndex.values()) annTotal += list.length;
-  let annN = 0;
+
+  // (1) image objects.
   for (let outIdx = 0; outIdx < outPages.length; outIdx++) {
     const page = outPages[outIdx];
-    const pageObjects = plan.objectsByOutputIndex.get(outIdx) ?? [];
-    // Fixed draw order (03-editor-expansion.md §4.3): inserted images, THEN manual/OCR text
-    // (content sits under marks) — both BELOW annotations. Two passes, not array order, so a
-    // text object earlier in objects[] than an image on the same page still lands on top of it.
-    if (assets) {
-      for (const o of pageObjects) {
-        if (o.type !== 'image') continue;
-        await drawImageObject(page, o as ImageObject, assets, ctx);
-        objN += 1;
-        onProgress?.({ phase: 'draw-objects', done: objN, total: objTotal });
-        await maybeYield(yieldState, signal);
-      }
-    }
-    for (const o of pageObjects) {
-      if (o.type !== 'text') continue;
-      await drawTextObject(page, o as TextObject, { doc: ctx.doc, cache: ctx.textFontCache });
+    for (const o of plan.objectsByOutputIndex.get(outIdx) ?? []) {
+      if (o.type !== 'image') continue;
+      // Silent-skip is a data-loss bug (the user SEES the image in the viewer): a missing
+      // registry or entry must fail the export loudly, same as drawImageObject's own
+      // missing-bytes path.
+      if (!assets) throw new ExportError('UNKNOWN_ASSET', `Image objects are in scope but no AssetSource was provided (asset ${o.asset.assetId})`);
+      await drawImageObject(page, o as ImageObject, assets, ctx);
       objN += 1;
       onProgress?.({ phase: 'draw-objects', done: objN, total: objTotal });
-      await maybeYield(yieldState, signal);
-    }
-    const list = plan.annotationsByOutputIndex.get(outIdx) ?? [];
-    for (const a of list) {
-      await drawAnnotation(out, page, a, ctx);
-      annN += 1;
-      onProgress?.({ phase: 'draw-annotations', done: annN, total: annTotal });
       await maybeYield(yieldState, signal);
     }
   }
 
   // -- phase bake-blur (WS3, §4.3): non-destructive obscure, page stays vector -------------
+  // Runs BEFORE annotations/text are drawn so the rasterized snapshot the blur samples (and
+  // therefore the region it obscures) contains only what sits under the blur on screen.
   const blurPages: { outIdx: number; regions: BlurRegion[] }[] = [];
   for (let outIdx = 0; outIdx < outPages.length; outIdx++) {
     const regions = (plan.objectsByOutputIndex.get(outIdx) ?? []).filter((o): o is BlurRegion => o.type === 'blur');
@@ -487,6 +478,32 @@ export async function exportPdf(input: ExportPdfInput): Promise<Blob> {
       }
       done += 1;
       onProgress?.({ phase: 'bake-blur', done, total: blurPages.length });
+      await maybeYield(yieldState, signal);
+    }
+  }
+
+  // (3) annotations — above the blur overlay, below text objects (screen z3).
+  let annTotal = 0;
+  for (const list of plan.annotationsByOutputIndex.values()) annTotal += list.length;
+  let annN = 0;
+  for (let outIdx = 0; outIdx < outPages.length; outIdx++) {
+    const page = outPages[outIdx];
+    for (const a of plan.annotationsByOutputIndex.get(outIdx) ?? []) {
+      await drawAnnotation(out, page, a, ctx);
+      annN += 1;
+      onProgress?.({ phase: 'draw-annotations', done: annN, total: annTotal });
+      await maybeYield(yieldState, signal);
+    }
+  }
+
+  // (4) manual/OCR text objects — topmost (screen z4, EditLayer).
+  for (let outIdx = 0; outIdx < outPages.length; outIdx++) {
+    const page = outPages[outIdx];
+    for (const o of plan.objectsByOutputIndex.get(outIdx) ?? []) {
+      if (o.type !== 'text') continue;
+      await drawTextObject(page, o as TextObject, { doc: ctx.doc, cache: ctx.textFontCache });
+      objN += 1;
+      onProgress?.({ phase: 'draw-objects', done: objN, total: objTotal });
       await maybeYield(yieldState, signal);
     }
   }
