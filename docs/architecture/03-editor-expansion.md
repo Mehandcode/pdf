@@ -7,14 +7,14 @@ Read `00-foundation.md` first; this document only records what the expansion add
 
 ---
 
-## 1. Where the build stands (as of f8d4a10)
+## 1. Where the build stands (fully shipped as of 2026-07-10; table below was the f8d4a10 planning snapshot)
 
 | Workstream | Scope | Status |
 |---|---|---|
 | WS1 | Recent Files + UX polish (Highlight preset, sidebar type-filter, Find, tooltips) | ✅ shipped |
 | WS2 | `objects[]` model, `project_assets`, image insertion, image-as-document | ✅ shipped |
-| WS3 | blur/redaction/compression | ◐ stages 1–2, 6 shipped (schema, `pixelOps`, `compressPdfTidy`, `rasterizePage` helpers); stages 3–5, 7 pending |
-| WS4 | manual text objects + OCR | ❌ pending (all) |
+| WS3 | blur/redaction/compression (image + whole-PDF, tidy + aggressive) | ✅ shipped |
+| WS4 | manual text objects + OCR (text editing UI, real-text export, metered Tesseract runs) | ✅ shipped |
 
 Shipped and load-bearing (do not re-design): `packages/shared/src/objects.ts` (union:
 `image | blur | redaction`, `ImageCompressionSchema`), `pixelOps.ts` (`applyRedactionFill`,
